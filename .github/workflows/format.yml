@@ -23,8 +23,4 @@ jobs:
           sudo apt-get install -y clang-format-22
 
       - name: Check formatting
-        run: |
-          find ShirayukiMemory GUI Tweak tests \
-            \( -name '*.cpp' -o -name '*.hpp' -o -name '*.mm' \
-            -o -name '*.m' -o -name '*.h' \) \
-            | xargs clang-format-22 --dry-run --Werror
+        run: make fmt-check CLANG_FORMAT=clang-format-22

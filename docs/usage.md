@@ -5,11 +5,16 @@ change it, keep it changed, and make the address survive a relaunch.
 
 ## The panel
 
-Tap the snowflake to open it. Drag the title bar to move it, tap ✕ to close.
+Tap the snowflake to open the panel. Drag the title bar to move it and tap ✕ to close.
+
+Tap the half-filled circle next to ✕ for **Panel appearance**. Choose **Dark**
+(the default), **Light** or **System**. System follows the surrounding window.
+The choice applies immediately and is saved separately for each app. The panel
+also respects Reduce Motion when switching tabs and closing.
 
 ```
 ┌──────────────────────────────┐
-│ ❄️ Shirayuki               ✕ │  ← drag here
+│ ❄️ Shirayuki            ◐  ✕ │  ← drag here
 ├──────────────────────────────┤
 │ 🔍 🔧 🔒 👁 🌿 💾 🧵 📦      │  ← tabs, scrollable
 ├──────────────────────────────┤

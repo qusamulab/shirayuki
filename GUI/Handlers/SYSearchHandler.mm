@@ -13,8 +13,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 @interface SYSearchHandler () {
     std::vector<Scanner::Candidate> _candidates;
 }
@@ -383,9 +381,7 @@ static NSString *const kCellID = @"SYCell";
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
     uintptr_t addr = _candidates[row].address;
     uint8_t buf[kMaxValueSize] = {};

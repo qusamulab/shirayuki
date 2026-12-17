@@ -10,8 +10,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 static const NSTimeInterval kRefreshInterval = 0.5;
 
 @interface SYWatchHandler ()
@@ -104,9 +102,7 @@ static const NSTimeInterval kRefreshInterval = 0.5;
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
     auto entries = WatchManager::shared().entries();
     if (row >= (NSInteger)entries.size())

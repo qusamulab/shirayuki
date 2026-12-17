@@ -39,15 +39,21 @@ COMMON_FLAGS=(
     -isysroot "$SDK"
     -target "arm64-apple-ios${DEPLOY_TARGET}"
     -fobjc-arc
-    -IShirayukiMemory
-    -IGUI/Controllers
-    -IGUI/Components
-    -IGUI/Support
-    -IGUI/Handlers
+    "-I$PWD/ShirayukiMemory"
+    "-I$PWD/GUI/Appearance"
+    "-I$PWD/GUI/Controllers"
+    "-I$PWD/GUI/Components"
+    "-I$PWD/GUI/Support"
+    "-I$PWD/GUI/Handlers"
     -Wall
     -Wextra
     -Wno-unused-parameter
 )
+
+# clangd interprets relative paths from the database directory. Keep the SDK
+# and includes absolute so the editor sees the same headers as this check.
+mkdir -p build/ios || exit 1
+printf '%s\n' "${COMMON_FLAGS[@]}" > build/ios/compile_flags.txt || exit 1
 
 # Language flags per file kind. ObjC++ must use gnu++17, not c++17: plain c++17
 # removes `typeof`, which the ARC weak-self idiom depends on.

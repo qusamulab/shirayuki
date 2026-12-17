@@ -35,7 +35,9 @@ that down.
 
 The C++ core has a host-native test suite (6 suites, 592 checks) that exercises
 real Mach VM reads, writes, region walks, scans and session round-trips. CI also
-compiles *and links* every ObjC/ObjC++ source against the real iPhoneOS SDK.
+compiles and links the GUI and core against the iPhoneOS SDK. A standalone
+[UIKit test app](development.md#uikit-component-tests) covers the shared panel
+components in Simulator.
 
 What CI cannot verify is runtime behaviour inside a host app — panel presentation,
 gesture handling, or whether a scan finds what you expect in a particular game.

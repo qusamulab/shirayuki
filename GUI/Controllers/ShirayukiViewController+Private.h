@@ -3,14 +3,13 @@
 #import "SYTabHandler.h"
 #import "ShirayukiViewController.h"
 
-@class SYSearchHandler, SYPatchHandler, SYFreezeHandler, SYWatchHandler, SYSearchHistoryView;
+@class SYPanelTabBar, SYSearchHandler, SYPatchHandler, SYFreezeHandler, SYWatchHandler,
+    SYSearchHistoryView;
 
 @interface ShirayukiViewController () <UITableViewDelegate, UITableViewDataSource,
                                        UITextFieldDelegate>
 @property (nonatomic, strong) UIView *headerView;
-@property (nonatomic, strong) UIScrollView *tabBar;
-@property (nonatomic, strong) NSArray<UIButton *> *tabButtons;
-@property (nonatomic, strong) UIView *tabIndicator;
+@property (nonatomic, strong) SYPanelTabBar *tabBar;
 @property (nonatomic, strong) UIView *inputContainer;
 @property (nonatomic, strong) UITextField *inputField;
 @property (nonatomic, strong) UIButton *actionButton;

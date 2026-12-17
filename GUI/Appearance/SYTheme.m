@@ -1,52 +1,71 @@
 #import "SYTheme.h"
 
+static UIColor *rgb(unsigned hex) {
+    return [UIColor colorWithRed:((hex >> 16) & 255) / 255.0
+                           green:((hex >> 8) & 255) / 255.0
+                            blue:(hex & 255) / 255.0
+                           alpha:1];
+}
+
+static UIColor *palette(unsigned dark, unsigned light) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return rgb(traits.userInterfaceStyle == UIUserInterfaceStyleLight ? light : dark);
+    }];
+}
+
 @implementation SYTheme
 
-// --- Background ---
+// Background
 + (UIColor *)bgPrimary {
-    return [UIColor colorWithRed:0.08 green:0.09 blue:0.12 alpha:0.96];
+    return palette(0x14171F, 0xF3F7FB);
 }
 + (UIColor *)bgSecondary {
-    return [UIColor colorWithRed:0.12 green:0.13 blue:0.17 alpha:1.0];
+    return palette(0x1F212B, 0xFFFFFF);
 }
 + (UIColor *)bgTertiary {
-    return [UIColor colorWithRed:0.15 green:0.16 blue:0.21 alpha:1.0];
+    return palette(0x262936, 0xE4ECF4);
 }
 
-// --- Accent ---
+// Accent
 + (UIColor *)accent {
-    return [UIColor colorWithRed:0.0 green:0.82 blue:0.95 alpha:1.0];
+    return palette(0x00D1F2, 0x00677C);
 }
 + (UIColor *)accentDim {
-    return [UIColor colorWithRed:0.0 green:0.55 blue:0.65 alpha:1.0];
+    return palette(0x2697AA, 0x117282);
 }
 + (UIColor *)accentGlow {
-    return [UIColor colorWithRed:0.4 green:0.95 blue:1.0 alpha:1.0];
+    return palette(0x66F2FF, 0x005464);
+}
++ (UIColor *)onFill {
+    return palette(0x07101A, 0xFFFFFF);
+}
++ (UIColor *)border {
+    return rgb(0x168496);
 }
 
-// --- Semantic ---
+// Semantic
 + (UIColor *)success {
-    return [UIColor colorWithRed:0.2 green:0.9 blue:0.5 alpha:1.0];
+    return palette(0x33E680, 0x04683F);
 }
 + (UIColor *)warning {
-    return [UIColor colorWithRed:1.0 green:0.78 blue:0.2 alpha:1.0];
+    return palette(0xFFC733, 0x824D00);
 }
 + (UIColor *)danger {
-    return [UIColor colorWithRed:1.0 green:0.3 blue:0.35 alpha:1.0];
+    return palette(0xFF6974, 0xB3243E);
 }
 + (UIColor *)info {
-    return [UIColor colorWithRed:0.55 green:0.6 blue:1.0 alpha:1.0];
+    return palette(0x95A3FF, 0x414DB0);
 }
 
-// --- Text ---
+// Text
 + (UIColor *)textPrimary {
-    return [UIColor colorWithWhite:0.95 alpha:1.0];
+    return palette(0xF2F2F2, 0x172338);
 }
 + (UIColor *)textSecondary {
-    return [UIColor colorWithWhite:0.7 alpha:1.0];
+    return palette(0xBABFCB, 0x37485D);
 }
 + (UIColor *)textMuted {
-    return [UIColor colorWithWhite:0.6 alpha:1.0];
+    return palette(0xA0A8B8, 0x526074);
 }
 
 // --- Fonts ---

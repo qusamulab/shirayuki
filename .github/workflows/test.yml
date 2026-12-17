@@ -8,8 +8,7 @@ on:
 
 jobs:
   # The core is pure C++ and the Mach VM APIs it uses exist on macOS, so it can
-  # be built and executed on the runner. This is the project's only automated
-  # behavioural coverage — the Theos build only proves things compile.
+  # be built and executed on the runner.
   core-tests:
     runs-on: macos-latest
     steps:
@@ -18,13 +17,20 @@ jobs:
       - name: Build and run core tests
         run: make test
 
-  # Type-check the ObjC/ObjC++ layer against the real iPhoneOS SDK. Covers
-  # everything the Theos build would except Logos preprocessing of Tweak.xm, and
-  # runs in seconds without downloading Theos or an SDK tarball.
+  # The SDK check and standalone UIKit test app both run without Theos.
   ios-syntax:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Type-check GUI sources against iPhoneOS SDK
+      - name: Compile and link against the iPhoneOS SDK
         run: make syntax-check
+
+      - name: Test UIKit components on a temporary simulator
+        timeout-minutes: 8
+        run: |
+          SIMULATOR_ID=$(xcrun simctl create 'Shirayuki UI Tests' com.apple.CoreSimulator.SimDeviceType.iPhone-16)
+          export SIMULATOR_ID
+          trap 'xcrun simctl delete "$SIMULATOR_ID"' EXIT
+          xcrun simctl bootstatus "$SIMULATOR_ID" -b
+          make ui-test

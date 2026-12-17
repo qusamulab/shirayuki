@@ -4,8 +4,9 @@
 Tweak/Tweak.xm          Logos entry point and floating button
         │
 GUI/Controllers/        panel lifecycle and routing; Layout / Actions categories
-        ├── Components/ reusable UIKit views, cells, toast, search history
-        ├── Support/    theme, input parsing, dispatch, C++ scan bridge
+        ├── Appearance/ panel preferences, dynamic colors, fonts and symbols
+        ├── Components/ header, tab bar, reusable cells, toast, search history
+        ├── Support/    input parsing, dispatch, C++ scan bridge
         └── Handlers/   one ObjC++ handler per tab and SYTabHandler protocol
                 │
 ShirayukiMemory/        pure C++ — Mach VM, scanning, patching, persistence
@@ -135,6 +136,26 @@ Mach-O `__DATA*` segment bounds.
   destroyed at `atexit`, and joining a worker thread during host-process teardown
   is a known way to deadlock. Their constructors are public so tests can own an
   instance instead.
+
+## Panel appearance
+
+`SYAppearance` applies the selected style to the panel controller. The preference
+lives in the app’s defaults under `org.shirayuki.panel.appearance`. An absent or
+unknown value selects Dark. System uses UIKit’s unspecified style so an existing
+panel follows changes in the enclosing window.
+
+`SYTheme` supplies dynamic colors. Use `onFill` for content on a solid accent,
+badge or notification. Layer borders use a fixed color because assigning a
+`CGColor` resolves a dynamic color only once.
+
+`SYPanelHeader` lays out the title and both buttons. `SYPanelTabBar` handles
+selection, scrolling and the indicator. A refresh of the current tab preserves
+the user's horizontal scroll position. `SYResultCell` owns registration and
+reuse across all tabs.
+
+The panel registers its view with `SYToast`, which holds it weakly. Notifications
+stay in that view and new messages replace the previous banner. A hidden panel
+suppresses new messages.
 
 ## Tabs
 

@@ -10,8 +10,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 @interface SYDumpHandler ()
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *disasmLines;
 @property (nonatomic, assign) uintptr_t lastDumpAddr;
@@ -128,9 +126,7 @@ static NSString *const kCellID = @"SYCell";
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
     NSDictionary *line = _disasmLines[row];
     NSString *mnemonic = line[@"mnemonic"];

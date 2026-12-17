@@ -28,7 +28,7 @@ action button switches to filtering.
 | `string` | `PlayerName` |
 | `regex` | `HP:[0-9]+` |
 
-Tap the type button to cycle. Input accepts an optional sign and a `0x` prefix.
+Tap the type button to open the type menu. Input accepts an optional sign and a `0x` prefix.
 
 !!! note "Malformed input is rejected, not truncated"
     A value that is empty, unparseable, out of range for its type, or has trailing
@@ -146,8 +146,10 @@ pattern scan.
 
 ## Sessions
 
-Bookmarks, patches, freezes, pointer chains and search history are saved to
-`~/Documents/Shirayuki/<bundleid>_autosave.json` when the app backgrounds.
+When the app backgrounds, the panel saves patches, freezes and search history to
+`~/Documents/Shirayuki/<bundleid>_autosave.json`. The session format also supports
+bookmarks and pointer chains. The panel currently leaves those lists empty.
+The appearance preference lives separately in the app’s defaults.
 
 Addresses persist as hex strings and types as tags, so a value above 2^53 and a
 future reordering of the `ValueType` enum both survive a round trip. Saves go

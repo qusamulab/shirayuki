@@ -9,8 +9,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 @interface SYPatchHandler ()
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *patches;
 // Each undo item targets a stable patch id so row deletion/reordering cannot affect it.
@@ -137,9 +135,7 @@ static NSString *const kCellID = @"SYCell";
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
     NSDictionary *entry = _patches[row];
     BOOL applied = [entry[@"applied"] boolValue];

@@ -2,6 +2,7 @@
 #import "SYDumpHandler.h"
 #import "SYFreezeHandler.h"
 #import "SYModuleHandler.h"
+#import "SYPanelTabBar.h"
 #import "SYPatchHandler.h"
 #import "SYPointerHandler.h"
 #import "SYSearchHandler.h"
@@ -25,9 +26,10 @@ using namespace Shirayuki;
     self.view.backgroundColor = [SYTheme bgPrimary];
     self.view.layer.cornerRadius = [SYTheme radiusLarge];
     self.view.clipsToBounds = YES;
-    self.view.layer.borderColor = [SYTheme accentDim].CGColor;
+    self.view.layer.borderColor = [SYTheme border].CGColor;
     self.view.layer.borderWidth = 0.5;
 
+    [SYToast setPresentationView:self.view];
     _inputDrafts = [NSMutableDictionary new];
     [self setupHandlers];
     [self buildHeader];
@@ -128,33 +130,7 @@ using namespace Shirayuki;
 - (void)updateForCurrentTab:(BOOL)animated {
     id<SYTabHandler> h = [self currentHandler];
 
-    // Update tab indicator
-    UIButton *btn = _tabButtons[_currentTabIndex];
-    CGFloat dur = animated ? 0.25 : 0;
-    [UIView animateWithDuration:dur
-                          delay:0
-         usingSpringWithDamping:0.8
-          initialSpringVelocity:0
-                        options:0
-                     animations:^{
-                         self.tabIndicator.frame =
-                             CGRectMake(btn.frame.origin.x, 36, btn.frame.size.width, 2);
-                     }
-                     completion:nil];
-
-    // Update button colors
-    for (NSUInteger i = 0; i < _tabButtons.count; i++) {
-        UIColor *c = (i == (NSUInteger)_currentTabIndex) ? [SYTheme accent] : [SYTheme textMuted];
-        [_tabButtons[i] setImage:[SYTheme icon:[_handlers[i] tabIcon] size:11 color:c]
-                        forState:UIControlStateNormal];
-        [_tabButtons[i] setTitleColor:c forState:UIControlStateNormal];
-        _tabButtons[i].accessibilityTraits =
-            UIAccessibilityTraitButton |
-            (i == (NSUInteger)_currentTabIndex ? UIAccessibilityTraitSelected : 0);
-    }
-
-    if (CGRectGetWidth(_tabBar.bounds) > 0)
-        [_tabBar scrollRectToVisible:btn.frame animated:animated];
+    [_tabBar selectTabAtIndex:_currentTabIndex animated:animated];
 
     BOOL busy = [h respondsToSelector:@selector(isBusy)] && [h isBusy];
     _inputField.enabled = !busy;
@@ -186,7 +162,7 @@ using namespace Shirayuki;
             attributes:@{NSForegroundColorAttributeName : [SYTheme textMuted]}];
     [_typeButton setTitle:[h typeLabel] forState:UIControlStateNormal];
     [_actionButton
-        setImage:busy ? nil : [SYTheme icon:[h actionIcon] size:16 color:[UIColor blackColor]]
+        setImage:busy ? nil : [SYTheme icon:[h actionIcon] size:16 color:[SYTheme onFill]]
         forState:UIControlStateNormal];
 
     // Show narrow bar only for search in narrowing mode
@@ -207,9 +183,11 @@ using namespace Shirayuki;
 #pragma mark - Actions
 
 - (void)closeTapped {
+    BOOL motion = !UIAccessibilityIsReduceMotionEnabled();
     [UIView animateWithDuration:0.2
         animations:^{
-            [ShirayukiWindow shared].transform = CGAffineTransformMakeScale(0.9, 0.9);
+            if (motion)
+                [ShirayukiWindow shared].transform = CGAffineTransformMakeScale(0.9, 0.9);
             [ShirayukiWindow shared].alpha = 0;
         }
         completion:^(BOOL finished) {
