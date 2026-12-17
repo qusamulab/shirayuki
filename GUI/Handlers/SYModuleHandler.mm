@@ -7,8 +7,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 @interface SYModuleHandler ()
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *rows;
 @property (nonatomic, copy) NSString *filter;
@@ -68,9 +66,7 @@ static NSString *const kCellID = @"SYCell";
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
     NSDictionary *e = _rows[row];
     NSString *full = e[@"name"];
     NSString *shortName = [full lastPathComponent];

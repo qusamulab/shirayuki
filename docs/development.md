@@ -7,13 +7,33 @@ Xcode:
 
 ```bash
 make test           # build + run the C++ core suite (6 suites, 592 checks)
-make syntax-check   # compile AND link every source against the iPhoneOS SDK
+make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make fmt            # clang-format in place
 make fmt-check      # clang-format, failing on any diff
 make check          # fmt-check + test + syntax-check
 ```
 
-Run `make check` before committing.
+Run `make check` before committing. Run it once after checkout or changing
+Xcode versions to refresh the editor settings. clangd reads
+`build/tests/compile_commands.json` from CMake for C++ and
+`build/ios/compile_flags.txt` from the SDK check for Objective-C and Objective-C++.
+Both paths are relative to the project root.
+
+## UIKit component tests
+
+With one iOS Simulator running, use `make ui-test`. If several simulators are
+running, choose one with `SIMULATOR_ID=<UDID> make ui-test`. The target is
+separate from `make check` so the host checks can run without a booted simulator.
+
+`scripts/test-ui.sh` builds the small app in `tests/ui/` and installs it on the
+selected simulator. It uses sample rows and links only the UIKit components and
+appearance code. It checks menu selection and restoration, isolation from the
+parent screen, text contrast, tab scrolling, cell reuse and notification timing.
+Each run must produce a fresh passing report within 30 seconds of launch.
+
+For a visual check, run `./scripts/test-ui.sh --preview` and use the appearance
+button in the sample header. The sample tabs illustrate the layout.
+The test suite uses a separate defaults domain from the preview.
 
 ## Why the core is testable
 
@@ -111,12 +131,12 @@ verification targets still work.
 | Workflow | Trigger | What it proves |
 |---|---|---|
 | `build.yml` | push / PR to `main`, `dev` | full Theos build, uploads a `.deb`, comments on the PR |
-| `test.yml` | push / PR | core suite runs; every ObjC/ObjC++ source compiles and links |
+| `test.yml` | push / PR | core tests, SDK compile and link, and simulator component tests |
 | `format.yml` | push / PR | `clang-format` is clean |
 | `docs.yml` | push to `main` | this site builds and deploys |
 | `release.yml` | `v*` tag | builds and publishes a release |
 
-`test.yml` needs neither Theos nor an SDK tarball, so it finishes in under a minute.
+`test.yml` uses the installed Xcode SDK and a temporary iOS simulator.
 
 ## Code style
 

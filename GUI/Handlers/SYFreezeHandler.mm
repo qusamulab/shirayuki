@@ -8,8 +8,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 @interface SYFreezeHandler ()
 @property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *entries;
 @end
@@ -117,9 +115,7 @@ static NSString *const kCellID = @"SYCell";
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
     NSDictionary *entry = _entries[row];
     BOOL active = [entry[@"active"] boolValue];

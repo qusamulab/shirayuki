@@ -8,8 +8,6 @@
 
 using namespace Shirayuki;
 
-static NSString *const kCellID = @"SYCell";
-
 @interface SYPointerHandler ()
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *results;
 @property (nonatomic, assign) BOOL scanning;
@@ -107,9 +105,7 @@ static NSString *const kCellID = @"SYCell";
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
-    SYResultCell *cell =
-        [tableView dequeueReusableCellWithIdentifier:kCellID
-                                        forIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
     NSDictionary *entry = _results[row];
     BOOL valid = [entry[@"valid"] boolValue];

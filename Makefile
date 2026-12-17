@@ -42,7 +42,10 @@ Shirayuki_FILES = Tweak/Tweak.xm \
 	GUI/Controllers/ShirayukiViewController.mm \
 	GUI/Controllers/ShirayukiViewController+Layout.mm \
 	GUI/Controllers/ShirayukiViewController+Actions.mm \
-	GUI/Support/SYTheme.m \
+	GUI/Appearance/SYTheme.m \
+	GUI/Appearance/SYAppearance.m \
+	GUI/Components/SYPanelHeader.m \
+	GUI/Components/SYPanelTabBar.m \
 	GUI/Components/SYResultCell.m \
 	GUI/Components/SYSearchHistoryView.m \
 	GUI/Components/SYDragButton.m \
@@ -61,6 +64,7 @@ Shirayuki_FILES = Tweak/Tweak.xm \
 
 Shirayuki_CFLAGS = -fobjc-arc \
 	-I$(THEOS_PROJECT_DIR)/ShirayukiMemory \
+	-I$(THEOS_PROJECT_DIR)/GUI/Appearance \
 	-I$(THEOS_PROJECT_DIR)/GUI/Controllers \
 	-I$(THEOS_PROJECT_DIR)/GUI/Components \
 	-I$(THEOS_PROJECT_DIR)/GUI/Support \
@@ -102,8 +106,7 @@ fmt-check:
 # --- Verification without a device -----------------------------------------
 #
 # The core is pure C++ and the Mach VM APIs it uses exist on macOS, so it builds
-# and runs natively here. This is the only automated behavioural coverage the
-# project has; `make test` should pass before any commit touching ShirayukiMemory/.
+# and runs natively here. UIKit component tests have a separate simulator target.
 
 BUILD_DIR = build/tests
 
@@ -117,7 +120,11 @@ test:
 syntax-check:
 	./scripts/check-ios-syntax.sh
 
-# Everything that can be verified on a machine without Theos or a device.
+# Optional UIKit tests require one booted iOS Simulator.
+ui-test:
+	./scripts/test-ui.sh
+
+# Host and SDK checks without Theos, a booted simulator or a device.
 check: fmt-check test syntax-check
 
-.PHONY: fmt fmt-check test syntax-check check
+.PHONY: fmt fmt-check test syntax-check ui-test check

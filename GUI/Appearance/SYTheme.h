@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-// Shirayuki color theme — dark + cyan accent (snow/ice inspired)
+// Resolve colors with the panel’s trait collection.
 @interface SYTheme : NSObject
 
 // Background
@@ -9,9 +9,12 @@
 + (UIColor *)bgTertiary;  // input fields
 
 // Accent
-+ (UIColor *)accent;     // cyan
-+ (UIColor *)accentDim;  // muted cyan
++ (UIColor *)accent;
++ (UIColor *)accentDim;
 + (UIColor *)accentGlow; // bright glow for active states
+
++ (UIColor *)onFill; // text and icons over accent, semantic and badge fills
++ (UIColor *)border; // fixed for CALayer borders in either appearance
 
 // Semantic
 + (UIColor *)success;

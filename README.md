@@ -26,7 +26,10 @@ Tap the snowflake button and start hacking — no respring per session.
 
 ## UI samples
 
-Simulator captures of the UIKit panel. Addresses, values and history are examples.
+Use the half-filled circle beside the close button to choose **Dark** (default),
+**Light** or **System**. Each app remembers its own panel appearance.
+
+These earlier simulator captures show sample data and predate the appearance button.
 
 <table>
   <tr>
@@ -67,8 +70,9 @@ Theos is **not** needed for these — any machine with Xcode will do:
 
 ```bash
 make test           # run the C++ core suite natively (6 suites, 592 checks)
-make syntax-check   # compile and link every source against the iPhoneOS SDK
+make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make check          # fmt-check + test + syntax-check
+make ui-test        # standalone UIKit checks on a booted iOS Simulator
 ```
 
 ## Documentation

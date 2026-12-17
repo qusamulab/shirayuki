@@ -7,6 +7,9 @@
 @property (nonatomic, strong) UILabel *badgeLabel;
 @property (nonatomic, strong) UIView *cardView;
 
++ (void)registerInTableView:(UITableView *)tableView;
++ (instancetype)dequeueFromTableView:(UITableView *)tableView row:(NSInteger)row;
+
 - (void)configureWithIcon:(UIImage *)icon
                     title:(NSString *)title
                    detail:(NSString *)detail

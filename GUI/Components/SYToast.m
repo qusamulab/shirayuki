@@ -1,123 +1,156 @@
 #import "SYToast.h"
+#import "SYDispatchUtil.h"
 #import "SYTheme.h"
 
-static const CGFloat kToastHeight = 36;
 static const NSTimeInterval kDefaultDuration = 2.0;
+static __weak UIView *presentationView;
+
+@interface SYToastBanner : UIView
+@end
+
+@implementation SYToastBanner
+
+- (instancetype)initWithMessage:(NSString *)message type:(SYToastType)type {
+    self = [super initWithFrame:CGRectZero];
+    if (!self)
+        return nil;
+
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    self.userInteractionEnabled = NO;
+    self.isAccessibilityElement = YES;
+    self.accessibilityLabel = message;
+    self.accessibilityTraits = UIAccessibilityTraitStaticText;
+    self.layer.cornerRadius = [SYTheme radiusMedium];
+    self.layer.shadowColor = UIColor.blackColor.CGColor;
+    self.layer.shadowOffset = CGSizeMake(0, 2);
+    self.layer.shadowOpacity = 0.25;
+    self.layer.shadowRadius = 6;
+
+    NSString *symbol;
+    switch (type) {
+        case SYToastSuccess:
+            self.backgroundColor = [SYTheme success];
+            symbol = @"checkmark.circle.fill";
+            break;
+        case SYToastError:
+            self.backgroundColor = [SYTheme danger];
+            symbol = @"xmark.circle.fill";
+            break;
+        case SYToastWarning:
+            self.backgroundColor = [SYTheme warning];
+            symbol = @"exclamationmark.triangle.fill";
+            break;
+        case SYToastInfo:
+        default:
+            self.backgroundColor = [SYTheme info];
+            symbol = @"info.circle.fill";
+            break;
+    }
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[SYTheme icon:symbol
+                                                                    size:16
+                                                                   color:[SYTheme onFill]]];
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    [self addSubview:icon];
+
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = message;
+    label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    label.adjustsFontForContentSizeCategory = YES;
+    label.numberOfLines = 3;
+    label.textColor = [SYTheme onFill];
+    [self addSubview:label];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [icon.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+        [icon.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [icon.widthAnchor constraintEqualToConstant:20],
+        [label.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:8],
+        [label.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+        [label.topAnchor constraintEqualToAnchor:self.topAnchor constant:10],
+        [label.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-10],
+    ]];
+    return self;
+}
+
+@end
 
 @implementation SYToast
+
++ (void)setPresentationView:(UIView *)view {
+    presentationView = view;
+}
 
 + (void)show:(NSString *)message type:(SYToastType)type {
     [self show:message type:type duration:kDefaultDuration];
 }
 
 + (void)show:(NSString *)message type:(SYToastType)type duration:(NSTimeInterval)duration {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *keyWindow = nil;
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                    if (w.isKeyWindow) {
-                        keyWindow = w;
-                        break;
-                    }
-                }
-            }
-            if (keyWindow)
-                break;
-        }
-        if (keyWindow) {
-            [self showInView:keyWindow message:message type:type];
-        }
+    SYOnMain(^{
+        // A key window in another scene must never receive this panel's messages.
+        UIView *view = presentationView;
+        if (view.window && !view.window.hidden && !view.hidden)
+            [self showInView:view message:message type:type duration:duration];
     });
 }
 
 + (void)showInView:(UIView *)view message:(NSString *)message type:(SYToastType)type {
-    CGFloat w = view.bounds.size.width - 32;
-    CGFloat startY = view.safeAreaInsets.top + 8;
+    [self showInView:view message:message type:type duration:kDefaultDuration];
+}
 
-    UIView *toast = [[UIView alloc] initWithFrame:CGRectMake(16, startY - 40, w, kToastHeight)];
-    toast.backgroundColor = [self bgColorForType:type];
-    toast.layer.cornerRadius = kToastHeight / 2.0;
-    toast.layer.shadowColor = [UIColor blackColor].CGColor;
-    toast.layer.shadowOffset = CGSizeMake(0, 2);
-    toast.layer.shadowOpacity = 0.4;
-    toast.layer.shadowRadius = 8;
-    toast.alpha = 0;
-
-    // Icon
-    UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(12, 8, 20, 20)];
-    icon.image = [self iconForType:type];
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    [toast addSubview:icon];
-
-    // Label
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(38, 0, w - 50, kToastHeight)];
-    label.text = message;
-    label.font = [SYTheme captionFont];
-    label.textColor = [UIColor whiteColor];
-    [toast addSubview:label];
-
-    [view addSubview:toast];
-
-    // Animate in
-    [UIView animateWithDuration:0.4
-        delay:0
-        usingSpringWithDamping:0.8
-        initialSpringVelocity:0.5
-        options:0
-        animations:^{
-            toast.alpha = 1;
-            toast.frame = CGRectMake(16, startY, w, kToastHeight);
++ (void)showInView:(UIView *)view
+           message:(NSString *)message
+              type:(SYToastType)type
+          duration:(NSTimeInterval)duration {
+    SYOnMain(^{
+        for (UIView *child in view.subviews) {
+            if ([child isKindOfClass:SYToastBanner.class])
+                [child removeFromSuperview];
         }
-        completion:^(BOOL finished) {
-            // Animate out
-            [UIView animateWithDuration:0.3
-                delay:kDefaultDuration
-                options:UIViewAnimationOptionCurveEaseIn
-                animations:^{
-                    toast.alpha = 0;
-                    toast.transform = CGAffineTransformMakeTranslation(0, -20);
-                }
-                completion:^(BOOL finished) {
-                    [toast removeFromSuperview];
-                }];
-        }];
+        SYToastBanner *toast = [[SYToastBanner alloc] initWithMessage:message type:type];
+        [view addSubview:toast];
+        UILayoutGuide *safe = view.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [toast.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+            [toast.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+            [toast.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        ]];
 
-    // Haptic
-    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc]
-        initWithStyle:(type == SYToastError) ? UIImpactFeedbackStyleHeavy
-                                             : UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
-}
+        BOOL motion = !UIAccessibilityIsReduceMotionEnabled();
+        toast.alpha = 0;
+        if (motion)
+            toast.transform = CGAffineTransformMakeTranslation(0, -16);
+        [UIView animateWithDuration:0.2
+            animations:^{
+                toast.alpha = 1;
+                toast.transform = CGAffineTransformIdentity;
+            }
+            completion:^(BOOL finished) {
+                if (!toast.superview)
+                    return;
+                NSTimeInterval delay =
+                    isfinite(duration) && duration >= 0 ? duration : kDefaultDuration;
+                [UIView animateWithDuration:0.2
+                    delay:delay
+                    options:UIViewAnimationOptionCurveEaseIn
+                    animations:^{
+                        toast.alpha = 0;
+                        if (motion)
+                            toast.transform = CGAffineTransformMakeTranslation(0, -16);
+                    }
+                    completion:^(BOOL finished) {
+                        [toast removeFromSuperview];
+                    }];
+            }];
 
-+ (UIColor *)bgColorForType:(SYToastType)type {
-    switch (type) {
-        case SYToastSuccess:
-            return [SYTheme success];
-        case SYToastError:
-            return [SYTheme danger];
-        case SYToastWarning:
-            return [SYTheme warning];
-        case SYToastInfo:
-            return [SYTheme info];
-    }
-    return [SYTheme accent];
-}
-
-+ (UIImage *)iconForType:(SYToastType)type {
-    switch (type) {
-        case SYToastSuccess:
-            return [SYTheme icon:@"checkmark.circle.fill" size:14 color:[UIColor whiteColor]];
-        case SYToastError:
-            return [SYTheme icon:@"xmark.circle.fill" size:14 color:[UIColor whiteColor]];
-        case SYToastWarning:
-            return [SYTheme icon:@"exclamationmark.triangle.fill"
-                            size:14
-                           color:[UIColor whiteColor]];
-        case SYToastInfo:
-            return [SYTheme icon:@"info.circle.fill" size:14 color:[UIColor whiteColor]];
-    }
-    return nil;
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc]
+            initWithStyle:type == SYToastError ? UIImpactFeedbackStyleHeavy
+                                               : UIImpactFeedbackStyleLight];
+        [haptic impactOccurred];
+    });
 }
 
 @end

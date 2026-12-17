@@ -1,101 +1,46 @@
+#import "SYAppearance.h"
+#import "SYPanelHeader.h"
+#import "SYPanelTabBar.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "ShirayukiViewController+Private.h"
-
-static NSString *const kCellID = @"SYCell";
 
 @implementation ShirayukiViewController (Layout)
 
 #pragma mark - Build UI
 
 - (void)buildHeader {
-    self.headerView = [[UIView alloc] init];
-    self.headerView.backgroundColor = [SYTheme bgSecondary];
-    self.headerView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.headerView];
-
-    UIImageView *logo = [[UIImageView alloc] initWithImage:[SYTheme icon:@"snowflake"
-                                                                    size:17
-                                                                   color:[SYTheme accent]]];
-    logo.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.headerView addSubview:logo];
-
-    UILabel *title = [[UILabel alloc] init];
-    title.text = @"Shirayuki";
-    title.font = [SYTheme titleFont];
-    title.textColor = [SYTheme textPrimary];
-    title.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.headerView addSubview:title];
-
-    UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [closeBtn setImage:[SYTheme icon:@"xmark" size:11 color:[SYTheme danger]]
-              forState:UIControlStateNormal];
-    closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    closeBtn.accessibilityLabel = @"Close panel";
-    [closeBtn addTarget:self
-                  action:@selector(closeTapped)
-        forControlEvents:UIControlEventTouchUpInside];
-    [self.headerView addSubview:closeBtn];
-
+    SYPanelHeader *header = [SYPanelHeader new];
+    self.headerView = header;
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [SYAppearance configureButton:header.appearanceButton
+                         forPanel:self
+                         defaults:NSUserDefaults.standardUserDefaults];
+    [header.closeButton addTarget:self
+                           action:@selector(closeTapped)
+                 forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:header];
     [NSLayoutConstraint activateConstraints:@[
-        [self.headerView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [self.headerView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [self.headerView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.headerView.heightAnchor constraintEqualToConstant:44],
-        [logo.leadingAnchor constraintEqualToAnchor:self.headerView.leadingAnchor constant:12],
-        [logo.centerYAnchor constraintEqualToAnchor:self.headerView.centerYAnchor],
-        [title.leadingAnchor constraintEqualToAnchor:logo.trailingAnchor constant:6],
-        [title.centerYAnchor constraintEqualToAnchor:self.headerView.centerYAnchor],
-        [closeBtn.trailingAnchor constraintEqualToAnchor:self.headerView.trailingAnchor
-                                                constant:-8],
-        [closeBtn.centerYAnchor constraintEqualToAnchor:self.headerView.centerYAnchor],
-        [closeBtn.widthAnchor constraintEqualToConstant:44],
-        [closeBtn.heightAnchor constraintEqualToConstant:44],
+        [header.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [header.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [header.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
     ]];
 }
 
 - (void)buildTabBar {
-    self.tabBar = [[UIScrollView alloc] init];
-    self.tabBar.showsHorizontalScrollIndicator = NO;
+    self.tabBar = [SYPanelTabBar new];
     self.tabBar.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.tabBar];
-
-    NSMutableArray *buttons = [NSMutableArray new];
-    CGFloat x = 6;
-
-    for (NSUInteger i = 0; i < self.handlers.count; i++) {
-        id<SYTabHandler> h = self.handlers[i];
-        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-        UIImage *icon = [SYTheme icon:[h tabIcon] size:12 color:[SYTheme textMuted]];
-        [btn setImage:icon forState:UIControlStateNormal];
-        [btn setTitle:[NSString stringWithFormat:@" %@", [h tabTitle]]
-             forState:UIControlStateNormal];
-        [btn setTitleColor:[SYTheme textMuted] forState:UIControlStateNormal];
-        btn.titleLabel.font = [SYTheme captionFont];
-        btn.tag = i;
-        [btn sizeToFit];
-        btn.frame = CGRectMake(x, 0, MAX(54, btn.frame.size.width + 18), 36);
-        btn.accessibilityLabel = [h tabTitle];
-        [btn addTarget:self
+    for (id<SYTabHandler> handler in self.handlers) {
+        UIButton *button = [self.tabBar addTabWithTitle:handler.tabTitle symbol:handler.tabIcon];
+        [button addTarget:self
                       action:@selector(tabTapped:)
             forControlEvents:UIControlEventTouchUpInside];
-        [self.tabBar addSubview:btn];
-        [buttons addObject:btn];
-        x += btn.frame.size.width + 3;
     }
-    self.tabBar.contentSize = CGSizeMake(x, 38);
-    self.tabButtons = buttons;
-
-    self.tabIndicator = [[UIView alloc] initWithFrame:CGRectMake(6, 36, 40, 2)];
-    self.tabIndicator.backgroundColor = [SYTheme accent];
-    self.tabIndicator.layer.cornerRadius = 1;
-    [self.tabBar addSubview:self.tabIndicator];
-
     [NSLayoutConstraint activateConstraints:@[
         [self.tabBar.topAnchor constraintEqualToAnchor:self.headerView.bottomAnchor],
         [self.tabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [self.tabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [self.tabBar.heightAnchor constraintEqualToConstant:38],
     ]];
 }
 
@@ -145,7 +90,7 @@ static NSString *const kCellID = @"SYCell";
     [self.inputContainer addSubview:self.actionButton];
     self.activityIndicator = [[UIActivityIndicatorView alloc]
         initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    self.activityIndicator.color = [SYTheme textPrimary];
+    self.activityIndicator.color = [SYTheme onFill];
     self.activityIndicator.hidesWhenStopped = YES;
     self.activityIndicator.translatesAutoresizingMaskIntoConstraints = NO;
     self.activityIndicator.userInteractionEnabled = NO;
@@ -242,7 +187,7 @@ static NSString *const kCellID = @"SYCell";
         UIAccessibilityTraitStaticText | UIAccessibilityTraitUpdatesFrequently;
     [self.view addSubview:self.statusLabel];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.tableView registerClass:[SYResultCell class] forCellReuseIdentifier:kCellID];
+    [SYResultCell registerInTableView:self.tableView];
     [self.view addSubview:self.tableView];
 
     [NSLayoutConstraint activateConstraints:@[

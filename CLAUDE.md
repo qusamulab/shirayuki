@@ -11,9 +11,11 @@ ShirayukiMemory/   — pure C++ library (no ObjC, no UIKit)
 GUI/Handlers/      — ObjC++ tab handlers (mix of ObjC + C++)
 GUI/Controllers/   — panel lifecycle, routing, layout and action categories
 GUI/Components/    — reusable UIKit views and presenters
-GUI/Support/       — theme, input parsing, dispatch and C++ scan bridge
+GUI/Appearance/    — panel preferences, colors, typography and symbols
+GUI/Support/       — input parsing, dispatch and C++ scan bridge
 Tweak/Tweak.xm     — Logos entry point
 tests/             — host-native C++ test suite (see Verification)
+tests/ui/          — standalone UIKit component tests
 scripts/           — checks that run without Theos
 ```
 
@@ -28,15 +30,16 @@ Run it before committing.
 
 ```bash
 make test           # build + run the C++ core suite natively (6 suites, 592 checks)
-make syntax-check   # compile AND link every ObjC/ObjC++/C++ source against the iPhoneOS SDK
+make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make check          # fmt-check + test + syntax-check
+make ui-test        # shared components on a booted iOS Simulator
 ```
 
 `make test` works because the core is pure C++ and the Mach VM APIs it uses
 (`vm_read_overwrite`, `vm_region_recurse_64`, `_dyld_*`) all exist on macOS — the
 tests exercise real reads, writes, region walks and patches against the test
-process's own memory. This is the project's only behavioural coverage; a Theos
-build only proves things compile.
+process's own memory. The separate UIKit suite uses a standalone test app with
+sample data. Set `SIMULATOR_ID` to select a specific booted simulator.
 
 `make syntax-check` has two phases. The second one **links**, which matters: a C
 function declared without `extern "C"` and called from a `.mm` file type-checks
