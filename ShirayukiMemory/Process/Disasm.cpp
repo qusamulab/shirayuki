@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <utility>
 
 namespace Shirayuki {
 namespace Disasm {
@@ -21,15 +22,12 @@ static constexpr uint32_t kRetMatch = 0xD65F0000u;
 static constexpr uint32_t kBranchImmMask = 0xFC000000u;
 static constexpr uint32_t kBUncondMatch = 0x14000000u;
 static constexpr uint32_t kBlMatch = 0x94000000u;
-static constexpr uint32_t kBrImm26Mask = 0x03FFFFFFu;
-static constexpr uint32_t kBrImm26SignBit = 0x02000000u;
-static constexpr uint32_t kBrImm26SignExt = 0xFC000000u;
+static constexpr unsigned kBranchImmBits = 26;
 
 // B.cond: bits 31..24 == 01010100, bit 4 == 0
 static constexpr uint32_t kBCondMask = 0xFF000010u;
 static constexpr uint32_t kBCondMatch = 0x54000000u;
-static constexpr uint32_t kBCondImm19SignBit = 0x40000u;
-static constexpr uint32_t kBCondImm19SignExt = 0xFFF80000u;
+static constexpr unsigned kBCondImmBits = 19;
 
 // MOVZ: bits 30..23 == 10100101, bit 31 = sf
 static constexpr uint32_t kMovzMask = 0x7F800000u;
@@ -39,115 +37,98 @@ static constexpr uint32_t kMovzMatch = 0x52800000u;
 static constexpr uint32_t kLdstPairMask = 0x7FC00000u;
 static constexpr uint32_t kStpMatch = 0x29000000u;
 static constexpr uint32_t kLdpMatch = 0x29400000u;
+static constexpr unsigned kLdstPairImmBits = 7;
 
 static constexpr uint32_t kReg5Mask = 0x1Fu;
 } // namespace arm64
 
-static std::string decodeARM64(uint32_t op, uintptr_t pc) {
+namespace {
+
+struct Decoded {
+    std::string mnemonic;
+    std::string operands;
+};
+
+// The `bits`-wide signed field of `op` starting at bit `shift`.
+int64_t signedField(uint32_t op, unsigned shift, unsigned bits) {
+    const uint32_t raw = (op >> shift) & ((1u << bits) - 1);
+    const uint32_t signBit = 1u << (bits - 1);
+    return static_cast<int64_t>(raw ^ signBit) - static_cast<int64_t>(signBit);
+}
+
+std::string hexAddress(uintptr_t address) {
+    std::ostringstream ss;
+    ss << "0x" << std::hex << address;
+    return ss.str();
+}
+
+std::string registerName(uint32_t op, unsigned shift, bool is64Bit) {
+    return (is64Bit ? "x" : "w") + std::to_string((op >> shift) & arm64::kReg5Mask);
+}
+
+Decoded decodeARM64(uint32_t op, uintptr_t pc) {
     using namespace arm64;
 
+    // Bit 31 (sf) selects 64-bit registers in every encoding below that has it.
+    const bool is64Bit = op >> 31;
+
     if (op == kNopOpcode)
-        return "nop";
+        return {"nop", ""};
 
     if ((op & kRetMask) == kRetMatch) {
-        int rn = (op >> 5) & kReg5Mask;
-        if (rn == 30)
-            return "ret";
-        return "ret x" + std::to_string(rn);
+        const std::string rn = registerName(op, 5, true);
+        return {"ret", rn == "x30" ? "" : rn};
     }
 
-    if ((op & kBranchImmMask) == kBUncondMatch) {
-        int32_t imm = (op & kBrImm26Mask);
-        if (imm & kBrImm26SignBit)
-            imm |= kBrImm26SignExt;
-        uintptr_t target = pc + (imm << 2);
-        std::ostringstream ss;
-        ss << "b 0x" << std::hex << target;
-        return ss.str();
-    }
-
-    if ((op & kBranchImmMask) == kBlMatch) {
-        int32_t imm = (op & kBrImm26Mask);
-        if (imm & kBrImm26SignBit)
-            imm |= kBrImm26SignExt;
-        uintptr_t target = pc + (imm << 2);
-        std::ostringstream ss;
-        ss << "bl 0x" << std::hex << target;
-        return ss.str();
+    // Branch immediates count instructions, not bytes.
+    const uint32_t branch = op & kBranchImmMask;
+    if (branch == kBUncondMatch || branch == kBlMatch) {
+        return {branch == kBlMatch ? "bl" : "b",
+                hexAddress(pc + signedField(op, 0, kBranchImmBits) * 4)};
     }
 
     if ((op & kBCondMask) == kBCondMatch) {
         static const char *conds[] = {"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc",
                                       "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"};
-        int cond = op & 0xF;
-        int32_t imm = ((op >> 5) & 0x7FFFF);
-        if (imm & kBCondImm19SignBit)
-            imm |= kBCondImm19SignExt;
-        uintptr_t target = pc + (imm << 2);
-        std::ostringstream ss;
-        ss << "b." << conds[cond] << " 0x" << std::hex << target;
-        return ss.str();
+        return {std::string("b.") + conds[op & 0xF],
+                hexAddress(pc + signedField(op, 5, kBCondImmBits) * 4)};
     }
 
     if ((op & kMovzMask) == kMovzMatch) {
-        int sf = (op >> 31) & 1;
-        int rd = op & kReg5Mask;
-        int hw = (op >> 21) & 0x3;
-        uint16_t imm16 = (op >> 5) & 0xFFFF;
-        uint64_t val = (uint64_t)imm16 << (hw * 16);
-        std::ostringstream ss;
-        ss << "mov " << (sf ? "x" : "w") << rd << ", #" << val;
-        return ss.str();
+        const unsigned halfword = (op >> 21) & 0x3;
+        const uint64_t value = static_cast<uint64_t>((op >> 5) & 0xFFFF) << (halfword * 16);
+        return {"mov", registerName(op, 0, is64Bit) + ", #" + std::to_string(value)};
     }
 
-    if ((op & kLdstPairMask) == kStpMatch || (op & kLdstPairMask) == kLdpMatch) {
-        bool isLoad = (op >> 22) & 1;
-        int rt = op & kReg5Mask;
-        int rt2 = (op >> 10) & kReg5Mask;
-        int rn = (op >> 5) & kReg5Mask;
-        int imm7 = (op >> 15) & 0x7F;
-        if (imm7 & 0x40)
-            imm7 |= 0xFFFFFF80;
-        int sf = (op >> 31) & 1;
-        std::ostringstream ss;
-        ss << (isLoad ? "ldp " : "stp ");
-        ss << (sf ? "x" : "w") << rt << ", " << (sf ? "x" : "w") << rt2;
-        ss << ", [x" << rn;
-        if (imm7)
-            ss << ", #" << (imm7 * (sf ? 8 : 4));
-        ss << "]";
-        return ss.str();
+    const uint32_t pair = op & kLdstPairMask;
+    if (pair == kStpMatch || pair == kLdpMatch) {
+        const int64_t offset = signedField(op, 15, kLdstPairImmBits) * (is64Bit ? 8 : 4);
+        std::string operands = registerName(op, 0, is64Bit) + ", " + registerName(op, 10, is64Bit) +
+                               ", [" + registerName(op, 5, true);
+        if (offset)
+            operands += ", #" + std::to_string(offset);
+        return {pair == kLdpMatch ? "ldp" : "stp", operands + "]"};
     }
 
     std::ostringstream ss;
-    ss << ".word 0x" << std::hex << std::setfill('0') << std::setw(8) << op;
-    return ss.str();
+    ss << "0x" << std::hex << std::setfill('0') << std::setw(8) << op;
+    return {".word", ss.str()};
 }
+
+} // namespace
 
 std::vector<Instruction> disassemble(uintptr_t address, size_t count) {
     std::vector<Instruction> insns;
     insns.reserve(count);
 
     for (size_t i = 0; i < count; i++) {
-        uintptr_t pc = address + i * 4;
+        const uintptr_t pc = address + i * sizeof(uint32_t);
         uint32_t opcode = 0;
-        if (Memory::read(pc, &opcode, 4) != Status::Success)
+        if (Memory::readValue(pc, opcode) != Status::Success)
             break;
 
-        Instruction insn;
-        insn.address = pc;
-        insn.opcode = opcode;
-
-        std::string decoded = decodeARM64(opcode, pc);
-        size_t spacePos = decoded.find(' ');
-        if (spacePos != std::string::npos) {
-            insn.mnemonic = decoded.substr(0, spacePos);
-            insn.operands = decoded.substr(spacePos + 1);
-        } else {
-            insn.mnemonic = decoded;
-        }
-
-        insns.push_back(insn);
+        Decoded decoded = decodeARM64(opcode, pc);
+        insns.push_back({pc, opcode, std::move(decoded.mnemonic), std::move(decoded.operands)});
     }
 
     return insns;

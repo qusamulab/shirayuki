@@ -1,6 +1,7 @@
 #ifndef SHIRAYUKI_IMAGE_HPP
 #define SHIRAYUKI_IMAGE_HPP
 
+#include "ShirayukiConfig.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -15,6 +16,12 @@ struct ImageInfo {
 
     bool isValid() const {
         return base != 0;
+    }
+
+    // Whether `address` falls in the window an image plausibly occupies. A
+    // heuristic: see kModuleMaxSize.
+    bool mayContain(uintptr_t address) const {
+        return isValid() && address >= base && address - base < kModuleMaxSize;
     }
 };
 // --- Image / module utilities ---

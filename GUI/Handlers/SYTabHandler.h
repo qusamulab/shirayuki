@@ -1,7 +1,12 @@
 #import <UIKit/UIKit.h>
 
+@class ShirayukiViewController;
+
 @protocol SYTabHandler <NSObject>
 @required
+// The panel, set once before the handler is used.
+@property (nonatomic, weak) ShirayukiViewController *viewController;
+
 - (NSString *)tabTitle;
 - (NSString *)tabIcon; // SF Symbol name
 - (NSString *)placeholder;
@@ -20,6 +25,5 @@
 - (BOOL)canDeleteRow:(NSInteger)row;
 - (void)deleteRow:(NSInteger)row;
 - (void)didLongPressRow:(NSInteger)row;
-- (UISwipeActionsConfiguration *)trailingSwipeForRow:(NSInteger)row;
 - (CGFloat)rowHeight;
 @end

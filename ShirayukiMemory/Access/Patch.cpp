@@ -1,6 +1,7 @@
 #include "Access/Patch.hpp"
 #include "Access/Hex.hpp"
 #include "Access/Memory.hpp"
+#include "Values/Bytes.hpp"
 #include <cstring>
 
 namespace Shirayuki {
@@ -11,8 +12,7 @@ Patch Patch::createWithBytes(uintptr_t address, const void *bytes, size_t len) {
         return p;
 
     p.m_address = address;
-    p.m_patchBytes.assign(reinterpret_cast<const uint8_t *>(bytes),
-                          reinterpret_cast<const uint8_t *>(bytes) + len);
+    p.m_patchBytes = copyBytes(bytes, len);
 
     p.m_origBytes.resize(len);
     if (Memory::read(address, p.m_origBytes.data(), len) != Status::Success) {
@@ -39,47 +39,40 @@ Patch Patch::createNop(uintptr_t address, size_t count) {
     return createWithBytes(address, nops.data(), nops.size());
 }
 
-bool Patch::apply() {
+bool Patch::setApplied(bool applied) {
     if (!isValid())
         return false;
-    if (m_applied)
+    if (m_applied == applied)
         return true;
 
-    if (Memory::write(m_address, m_patchBytes.data(), m_patchBytes.size()) == Status::Success) {
-        m_applied = true;
-        return true;
-    }
-    return false;
+    const auto &bytes = applied ? m_patchBytes : m_origBytes;
+    if (Memory::write(m_address, bytes.data(), bytes.size()) != Status::Success)
+        return false;
+    m_applied = applied;
+    return true;
+}
+
+bool Patch::apply() {
+    return setApplied(true);
 }
 
 bool Patch::restore() {
-    if (!isValid())
-        return false;
-    if (!m_applied)
-        return true;
+    return setApplied(false);
+}
 
-    if (Memory::write(m_address, m_origBytes.data(), m_origBytes.size()) == Status::Success) {
-        m_applied = false;
-        return true;
-    }
-    return false;
+std::vector<uint8_t> Patch::currentBytes() const {
+    std::vector<uint8_t> current(m_patchBytes.size());
+    if (!isValid() || Memory::read(m_address, current.data(), current.size()) != Status::Success)
+        return {};
+    return current;
 }
 
 bool Patch::isApplied() const {
-    if (!isValid())
-        return false;
-    std::vector<uint8_t> current(m_patchBytes.size());
-    if (Memory::read(m_address, current.data(), current.size()) != Status::Success)
-        return false;
-    return current == m_patchBytes;
+    return isValid() && currentBytes() == m_patchBytes;
 }
 
 std::string Patch::currentHex() const {
-    if (!isValid())
-        return "";
-    std::vector<uint8_t> current(m_patchBytes.size());
-    Memory::read(m_address, current.data(), current.size());
-    return Hex::fromBytes(current.data(), current.size());
+    return Hex::fromBytes(currentBytes());
 }
 
 std::string Patch::originalHex() const {

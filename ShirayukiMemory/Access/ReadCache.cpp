@@ -1,4 +1,6 @@
 #include "Access/ReadCache.hpp"
+#include "Values/Bytes.hpp"
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 
@@ -14,45 +16,39 @@ Status ReadCache::read(uintptr_t address, void *out, size_t len) {
     if (!m_ttlMs)
         return Memory::read(address, out, len);
 
-    uint64_t now = nowMs();
-
-    // Linear scan is fine — Freeze/Watch have O(entries) items and each poll
-    // touches them all anyway.
-    for (auto &kv : m_entries) {
-        if (kv.first != address)
-            continue;
-        Entry &e = kv.second;
-        if (e.bytes.size() == len && (now - e.timestampMs) <= m_ttlMs) {
-            memcpy(out, e.bytes.data(), len);
+    const uint64_t now = nowMs();
+    auto slot = find(address);
+    if (slot != m_entries.end()) {
+        const Entry &entry = slot->second;
+        if (entry.bytes.size() == len && now - entry.timestampMs <= m_ttlMs) {
+            memcpy(out, entry.bytes.data(), len);
             return Status::Success;
         }
-        // Same address but different length or stale — refill this slot.
-        Status s = Memory::read(address, out, len);
-        if (s == Status::Success) {
-            e.bytes.assign(reinterpret_cast<uint8_t *>(out),
-                           reinterpret_cast<uint8_t *>(out) + len);
-            e.timestampMs = now;
-        }
-        return s;
     }
 
-    Status s = Memory::read(address, out, len);
-    if (s == Status::Success) {
-        Entry e;
-        e.bytes.assign(reinterpret_cast<uint8_t *>(out), reinterpret_cast<uint8_t *>(out) + len);
-        e.timestampMs = now;
-        m_entries.push_back({address, std::move(e)});
+    // Missing, stale, or cached at a different length.
+    const Status status = Memory::read(address, out, len);
+    if (status == Status::Success) {
+        Entry entry{copyBytes(out, len), now};
+        if (slot != m_entries.end())
+            slot->second = std::move(entry);
+        else
+            m_entries.push_back({address, std::move(entry)});
     }
-    return s;
+    return status;
+}
+
+// Linear search is fine — Freeze/Watch have O(entries) items and each poll
+// touches them all anyway.
+ReadCache::Entries::iterator ReadCache::find(uintptr_t address) {
+    return std::find_if(m_entries.begin(), m_entries.end(),
+                        [address](const auto &slot) { return slot.first == address; });
 }
 
 void ReadCache::invalidate(uintptr_t address) {
-    for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
-        if (it->first == address) {
-            m_entries.erase(it);
-            return;
-        }
-    }
+    auto slot = find(address);
+    if (slot != m_entries.end())
+        m_entries.erase(slot);
 }
 
 void ReadCache::clear() {

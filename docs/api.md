@@ -10,6 +10,11 @@ using namespace Shirayuki;
 
 Every function is in namespace `Shirayuki`. Nothing here needs Foundation.
 
+`ShirayukiMemory/` is the only include path you need. APIs outside the umbrella
+header are included by folder, for example `"Workers/Freeze.hpp"`,
+`"Scan/PointerScan.hpp"` or `"Session/Session.hpp"`. Sources are one folder deep:
+`ShirayukiMemory/*/*.cpp`.
+
 ## Reading and writing
 
 ```cpp

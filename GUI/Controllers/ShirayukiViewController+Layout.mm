@@ -4,6 +4,7 @@
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "ShirayukiViewController+Private.h"
+#import "Values/ValueFormat.hpp"
 
 @implementation ShirayukiViewController (Layout)
 
@@ -132,17 +133,27 @@
     self.narrowBar.hidden = YES;
     [self.view addSubview:self.narrowBar];
 
-    NSArray *modes = @[ @"Changed", @"Unchanged", @"Increased", @"Decreased", @"Reset" ];
+    using Shirayuki::CompareMode;
+    const struct {
+        NSString *title;
+        NSInteger tag;
+    } filters[] = {
+        {@"Changed", (NSInteger)CompareMode::Changed},
+        {@"Unchanged", (NSInteger)CompareMode::Unchanged},
+        {@"Increased", (NSInteger)CompareMode::Increased},
+        {@"Decreased", (NSInteger)CompareMode::Decreased},
+        {@"Reset", kNarrowResetTag},
+    };
     CGFloat x = 0;
 
-    for (NSUInteger i = 0; i < modes.count; i++) {
+    for (const auto &filter : filters) {
         UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-        [btn setTitle:modes[i] forState:UIControlStateNormal];
+        [btn setTitle:filter.title forState:UIControlStateNormal];
         [btn setTitleColor:[SYTheme textSecondary] forState:UIControlStateNormal];
         btn.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
         btn.backgroundColor = [SYTheme bgTertiary];
         btn.layer.cornerRadius = 4;
-        btn.tag = i;
+        btn.tag = filter.tag;
         [btn sizeToFit];
         btn.frame = CGRectMake(x, 0, btn.frame.size.width + 18, 32);
         [btn addTarget:self
@@ -170,7 +181,7 @@
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.delegate = self;
     self.tableView.dataSource = self;
-    self.tableView.rowHeight = 56;
+    self.tableView.rowHeight = kDefaultRowHeight;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.tableFooterView = [UIView new];
     self.emptyStateLabel = [UILabel new];

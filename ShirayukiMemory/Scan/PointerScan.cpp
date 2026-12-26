@@ -2,9 +2,7 @@
 #include "Access/Memory.hpp"
 #include "Process/Image.hpp"
 #include "ShirayukiConfig.hpp"
-#include <algorithm>
 #include <cstring>
-#include <iomanip>
 #include <set>
 #include <sstream>
 
@@ -55,27 +53,16 @@ std::vector<uintptr_t> PointerScanner::findPointersTo(uintptr_t targetAddress, i
     uintptr_t rangeStart = (maxOffset > (int64_t)targetAddress) ? 0 : targetAddress - maxOffset;
     uintptr_t rangeEnd = targetAddress + maxOffset;
 
-    for (auto &region : regions) {
-        if (region.size < sizeof(uintptr_t))
-            continue;
-
-        for (size_t off = 0; off < region.size; off += kPointerScanChunkSize) {
-            size_t readLen = std::min(kPointerScanChunkSize, region.size - off);
-            std::vector<uint8_t> buf(readLen);
-
-            if (Memory::read(region.start + off, buf.data(), readLen) != Status::Success) {
-                continue;
+    for (const auto &region : regions) {
+        Memory::forEachChunk(region.start, region.size, 0, [&](const MemoryChunk &chunk) {
+            for (size_t i = 0; i + sizeof(uintptr_t) <= chunk.size; i += sizeof(uintptr_t)) {
+                uintptr_t value;
+                memcpy(&value, chunk.data + i, sizeof(value));
+                if (value >= rangeStart && value <= rangeEnd)
+                    results.push_back(chunk.address + i);
             }
-
-            for (size_t i = 0; i + sizeof(uintptr_t) <= readLen; i += sizeof(uintptr_t)) {
-                uintptr_t val;
-                memcpy(&val, buf.data() + i, sizeof(uintptr_t));
-
-                if (val >= rangeStart && val <= rangeEnd) {
-                    results.push_back(region.start + off + i);
-                }
-            }
-        }
+            return true;
+        });
 
         if (results.size() >= kPointerScanMaxRawResults)
             break;
@@ -120,12 +107,8 @@ static void scanRecursive(ScanContext &ctx, uintptr_t target, std::deque<int64_t
 
         // Check if this pointer is in a known module
         for (auto &img : ctx.images) {
-            if (ptrAddr >= img.base && ptrAddr < img.base + kPointerScanModuleMaxSize) {
-                PointerChain chain;
-                chain.moduleName = img.name;
-                chain.moduleOffset = ptrAddr - img.base;
-                chain.offsets = currentOffsets;
-                ctx.results.push_back(chain);
+            if (img.mayContain(ptrAddr)) {
+                ctx.results.push_back({img.name, ptrAddr - img.base, currentOffsets});
                 break;
             }
         }
@@ -153,13 +136,8 @@ std::vector<PointerChain> PointerScanner::scan(const PointerScanConfig &config) 
 
     // Check if target itself is directly in a module
     for (auto &img : images) {
-        if (config.targetAddress >= img.base &&
-            config.targetAddress < img.base + kPointerScanModuleMaxSize) {
-            PointerChain direct;
-            direct.moduleName = img.name;
-            direct.moduleOffset = config.targetAddress - img.base;
-            results.push_back(direct);
-        }
+        if (img.mayContain(config.targetAddress))
+            results.push_back({img.name, config.targetAddress - img.base, {}});
     }
 
     scanRecursive(ctx, config.targetAddress, offsets, 0);

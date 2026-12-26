@@ -1,29 +1,25 @@
 #import "SYDumpHandler.h"
 #import "Access/Hex.hpp"
-#import "Access/Memory.hpp"
 #import "Access/Patch.hpp"
 #import "Process/Disasm.hpp"
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
+#import "ShirayukiConfig.hpp"
 #import "ShirayukiViewController.h"
+#import "UIAlertController+SYActions.h"
+#import <vector>
 
 using namespace Shirayuki;
 
-@interface SYDumpHandler ()
-@property (nonatomic, strong) NSMutableArray<NSDictionary *> *disasmLines;
-@property (nonatomic, assign) uintptr_t lastDumpAddr;
+@interface SYDumpHandler () {
+    std::vector<Disasm::Instruction> _instructions;
+}
 @end
 
 @implementation SYDumpHandler
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _disasmLines = [NSMutableArray new];
-    }
-    return self;
-}
 
 - (NSString *)tabTitle {
     return @"Dump";
@@ -42,110 +38,81 @@ using namespace Shirayuki;
 }
 
 - (void)performAction:(NSString *)input {
-    NSArray *parts = [input componentsSeparatedByString:@" "];
-    unsigned long long addr = strtoull([parts[0] UTF8String], NULL, 16);
-    if (!addr) {
-        [SYToast show:@"Invalid address" type:SYToastError];
+    SYCommand *command = [SYCommand parse:input minArgs:0];
+    if (!command.ok) {
+        [SYToast show:command.error type:SYToastError];
         return;
     }
 
-    _lastDumpAddr = (uintptr_t)addr;
-
-    // Check for "asm" mode
-    BOOL isDisasm = NO;
-    size_t len = 64;
-
-    if (parts.count > 1) {
-        if ([[parts[1] lowercaseString] isEqualToString:@"asm"]) {
-            isDisasm = YES;
-            len = parts.count > 2 ? [parts[2] integerValue] : 16;
-        } else {
-            len = [parts[1] integerValue];
-        }
-    }
-    if (len > 4096)
-        len = 4096;
-
-    if (isDisasm) {
-        [self showDisassembly:addr count:len];
-    } else {
-        [self showHexDump:addr length:len];
-    }
+    const BOOL disassemble = [[command argAt:0].lowercaseString isEqualToString:@"asm"];
+    const size_t count =
+        [command integerArgAt:disassemble ? 1 : 0
+                     fallback:disassemble ? kDefaultDisasmCount : kDefaultDumpLength
+                          min:1
+                          max:kMaxDumpLength];
+    if (disassemble)
+        [self showDisassembly:command.address count:count];
+    else
+        [self showHexDump:command.address length:count];
 }
 
 - (void)showHexDump:(uintptr_t)addr length:(size_t)len {
-    std::string dump = Hex::dump(addr, len);
+    NSString *dump = @(Hex::dump(addr, len).c_str());
 
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:[NSString stringWithFormat:@"0x%lX (%zu bytes)", addr, len]
+        alertControllerWithTitle:[NSString
+                                     stringWithFormat:@"%@ (%zu bytes)", SYFormatAddress(addr), len]
                          message:nil
                   preferredStyle:UIAlertControllerStyleAlert];
 
     NSMutableAttributedString *attrMsg = [[NSMutableAttributedString alloc]
-        initWithString:[NSString stringWithUTF8String:dump.c_str()]
+        initWithString:dump
             attributes:@{
                 NSFontAttributeName : [SYTheme monoSmall],
                 NSForegroundColorAttributeName : [SYTheme textPrimary]
             }];
     [alert setValue:attrMsg forKey:@"attributedMessage"];
 
-    [alert addAction:[UIAlertAction actionWithTitle:@"Copy"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
-                                                [UIPasteboard generalPasteboard].string =
-                                                    [NSString stringWithUTF8String:dump.c_str()];
-                                                [SYToast show:@"Copied" type:SYToastSuccess];
-                                            }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-
+    [alert sy_addAction:@"Copy"
+                handler:^{
+                    SYCopy(dump, @"Copied");
+                }];
+    [alert sy_addDismissAction:@"OK"];
     [self.viewController presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)showDisassembly:(uintptr_t)addr count:(size_t)count {
-    [_disasmLines removeAllObjects];
-
-    auto insns = Disasm::disassemble(addr, count);
-    for (auto &insn : insns) {
-        NSString *formatted =
-            [NSString stringWithUTF8String:Disasm::formatInstruction(insn).c_str()];
-        [_disasmLines addObject:@{
-            @"text" : formatted,
-            @"address" : @(insn.address),
-            @"mnemonic" : @(insn.mnemonic.c_str())
-        }];
-    }
-
-    [SYToast show:[NSString stringWithFormat:@"%zu instructions", insns.size()] type:SYToastInfo];
+    _instructions = Disasm::disassemble(addr, count);
+    [SYToast show:[NSString stringWithFormat:@"%zu instructions", _instructions.size()]
+             type:SYToastInfo];
     [self.viewController reloadTable];
 }
 
 - (NSInteger)numberOfRows {
-    return _disasmLines.count;
+    return _instructions.size();
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
-    NSDictionary *line = _disasmLines[row];
-    NSString *mnemonic = line[@"mnemonic"];
+    const Disasm::Instruction &instruction = _instructions[row];
+    NSString *mnemonic = @(instruction.mnemonic.c_str());
 
-    // Color branches differently
+    // Calls before the "b" prefix, which would otherwise claim "bl" as well.
     UIColor *iconColor = [SYTheme textSecondary];
     NSString *iconName = @"chevron.right";
-    if ([mnemonic hasPrefix:@"b"] || [mnemonic isEqualToString:@"ret"]) {
-        iconColor = [SYTheme warning];
-        iconName = @"arrow.turn.down.right";
-    } else if ([mnemonic hasPrefix:@"bl"]) {
+    if ([mnemonic isEqualToString:@"bl"]) {
         iconColor = [SYTheme info];
         iconName = @"arrow.right.circle";
+    } else if ([mnemonic hasPrefix:@"b"] || [mnemonic isEqualToString:@"ret"]) {
+        iconColor = [SYTheme warning];
+        iconName = @"arrow.turn.down.right";
     } else if ([mnemonic isEqualToString:@"nop"]) {
         iconColor = [SYTheme textMuted];
     }
 
     [cell configureWithIcon:[SYTheme icon:iconName size:12 color:iconColor]
-                      title:line[@"text"]
+                      title:@(Disasm::formatInstruction(instruction).c_str())
                      detail:nil
                       badge:nil
                  badgeColor:nil];
@@ -153,19 +120,15 @@ using namespace Shirayuki;
 }
 
 - (void)didSelectRow:(NSInteger)row {
-    NSString *text = _disasmLines[row][@"text"];
-    [UIPasteboard generalPasteboard].string = text;
-    [SYToast show:@"Copied" type:SYToastInfo];
+    SYCopy(@(Disasm::formatInstruction(_instructions[row]).c_str()), @"Copied");
 }
 
 - (void)didLongPressRow:(NSInteger)row {
-    // NOP this instruction
-    uintptr_t addr = [_disasmLines[row][@"address"] unsignedLongLongValue];
-    auto patch = Patch::createNop(addr, 1);
-    if (patch.isValid() && patch.apply()) {
+    // NOP this instruction, then re-read the listing it belongs to.
+    auto patch = Patch::createNop(_instructions[row].address, 1);
+    if (patch.apply()) {
         [SYToast show:@"NOPed" type:SYToastSuccess];
-        // Refresh disasm
-        [self showDisassembly:_lastDumpAddr count:_disasmLines.count];
+        [self showDisassembly:_instructions.front().address count:_instructions.size()];
     }
 }
 

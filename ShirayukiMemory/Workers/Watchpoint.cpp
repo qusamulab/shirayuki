@@ -1,21 +1,56 @@
 #include "Workers/Watchpoint.hpp"
 #include "Access/Memory.hpp"
-#include <cstring>
+#include "Values/Bytes.hpp"
+#include <algorithm>
+#include <utility>
 
 namespace Shirayuki {
+namespace {
+
+// Whether the trigger condition holds for this entry's current bytes. Without a
+// threshold, the previous value stands in for it.
+bool triggerMatches(const WatchEntry &entry) {
+    const uint8_t *previous = entry.previousValue.data();
+    const uint8_t *target = previous;
+    if (!entry.threshold.empty()) {
+        const bool complete = entry.threshold.size() >= valueTypeSize(entry.type);
+        target = complete ? entry.threshold.data() : nullptr;
+    }
+    return matchesCompareMode(entry.condition, entry.type, entry.currentValue.data(), previous,
+                              target);
+}
+
+// Re-read the watched address and update the change statistics.
+bool refresh(WatchEntry &entry) {
+    std::vector<uint8_t> latest(valueTypeSize(entry.type));
+    if (Memory::read(entry.address, latest.data(), latest.size()) != Status::Success)
+        return false;
+
+    entry.previousValue = std::exchange(entry.currentValue, std::move(latest));
+    entry.hasChanged = entry.currentValue != entry.previousValue;
+    if (entry.hasChanged) {
+        entry.changeCount++;
+        entry.lastChangeTime = std::chrono::steady_clock::now();
+    }
+    return true;
+}
+
+} // namespace
 
 WatchManager &WatchManager::shared() {
     // Deliberately leaked. A function-local static would be destroyed via
     // atexit, and this code lives in a dylib injected into a host app: joining
     // a worker thread during process teardown is a known way to deadlock, and
-    // the entries are worthless at that point anyway. The destructor remains for
-    // tests, which own their instances explicitly.
+    // the entries are worthless at that point anyway. Instances that tests own
+    // are destroyed normally, which joins the worker.
     static WatchManager *instance = new WatchManager();
     return *instance;
 }
 
-WatchManager::~WatchManager() {
-    stop();
+WatchEntry *WatchManager::find(uint64_t id) {
+    auto it = std::find_if(m_entries.begin(), m_entries.end(),
+                           [id](const WatchEntry &e) { return e.id == id; });
+    return it == m_entries.end() ? nullptr : &*it;
 }
 
 uint64_t WatchManager::add(uintptr_t address, ValueType type, const std::string &label) {
@@ -56,179 +91,62 @@ void WatchManager::setTrigger(uint64_t id, CompareMode condition, const void *th
                               size_t thresholdLen, bool oneShot,
                               std::function<void(const WatchEntry &)> callback) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    for (auto &entry : m_entries) {
-        if (entry.id != id)
-            continue;
-        entry.hasTrigger = true;
-        entry.condition = condition;
-        entry.oneShot = oneShot;
-        entry.onTriggered = std::move(callback);
-        if (threshold && thresholdLen > 0) {
-            entry.threshold.assign(reinterpret_cast<const uint8_t *>(threshold),
-                                   reinterpret_cast<const uint8_t *>(threshold) + thresholdLen);
-        } else {
-            entry.threshold.clear();
-        }
-        return;
+    if (WatchEntry *entry = find(id)) {
+        entry->hasTrigger = true;
+        entry->condition = condition;
+        entry->oneShot = oneShot;
+        entry->onTriggered = std::move(callback);
+        entry->threshold = copyBytes(threshold, thresholdLen);
     }
 }
 
 void WatchManager::clearTrigger(uint64_t id) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    for (auto &entry : m_entries) {
-        if (entry.id != id)
-            continue;
-        entry.hasTrigger = false;
-        entry.threshold.clear();
-        entry.onTriggered = nullptr;
-        return;
+    if (WatchEntry *entry = find(id)) {
+        entry->hasTrigger = false;
+        entry->threshold.clear();
+        entry->onTriggered = nullptr;
     }
-}
-
-// Evaluate whether the trigger condition holds for this entry's current bytes.
-// Kept module-local — used only by the polling loop.
-static bool evaluateTrigger(const WatchEntry &entry) {
-    if (!entry.hasTrigger)
-        return false;
-    size_t sz = entry.currentValue.size();
-    if (!sz)
-        return false;
-
-    const uint8_t *cur = entry.currentValue.data();
-    const uint8_t *ref =
-        entry.threshold.empty() ? entry.previousValue.data() : entry.threshold.data();
-
-    switch (entry.condition) {
-        case CompareMode::Exact:
-            return memcmp(cur, ref, sz) == 0;
-        case CompareMode::Changed:
-            return memcmp(cur, entry.previousValue.data(), sz) != 0;
-        case CompareMode::Unchanged:
-            return memcmp(cur, entry.previousValue.data(), sz) == 0;
-        case CompareMode::Increased:
-            return compareTypedBytes(cur, entry.previousValue.data(), entry.type) > 0;
-        case CompareMode::Decreased:
-            return compareTypedBytes(cur, entry.previousValue.data(), entry.type) < 0;
-        case CompareMode::GreaterThan:
-            return compareTypedBytes(cur, ref, entry.type) > 0;
-        case CompareMode::LessThan:
-            return compareTypedBytes(cur, ref, entry.type) < 0;
-    }
-    return false;
 }
 
 void WatchManager::setActive(uint64_t id, bool active) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    for (auto &entry : m_entries) {
-        if (entry.id == id) {
-            entry.active = active;
-            break;
-        }
-    }
+    if (WatchEntry *entry = find(id))
+        entry->active = active;
 }
 
 void WatchManager::setCallback(WatchCallback callback) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_callback = callback;
+    m_callback = std::move(callback);
 }
 
-void WatchManager::start(uint32_t intervalMs) {
-    // Serialise against stop(): assigning to a std::thread that is still
-    // joinable calls std::terminate, and the CAS below cannot prevent a start
-    // that races a stop still inside its join().
-    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
+void WatchManager::pollAll() {
+    // (callback, entry copy) pairs, invoked after the lock is released so a
+    // callback may call back into the manager. Changes are reported first.
+    std::vector<std::pair<WatchCallback, WatchEntry>> changes;
+    std::vector<std::pair<WatchCallback, WatchEntry>> triggers;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto &entry : m_entries) {
+            if (!entry.active || !refresh(entry))
+                continue;
 
-    // An interval of 0 would spin; an unbounded one would stall shutdown.
-    if (intervalMs < kMinWorkerIntervalMs)
-        intervalMs = kMinWorkerIntervalMs;
-    if (intervalMs > kMaxWorkerIntervalMs)
-        intervalMs = kMaxWorkerIntervalMs;
-    m_intervalMs.store(intervalMs);
+            if (entry.hasChanged && m_callback)
+                changes.push_back({m_callback, entry});
 
-    bool expected = false;
-    if (!m_running.compare_exchange_strong(expected, true))
-        return;
-
-    // A previous worker may have exited without being joined yet.
-    if (m_thread.joinable())
-        m_thread.join();
-
-    m_stopRequested.store(false);
-    m_thread = std::thread(&WatchManager::loop, this);
-}
-
-void WatchManager::stop() {
-    std::lock_guard<std::mutex> lifecycle(m_lifecycleMutex);
-
-    m_stopRequested.store(true);
-    m_running.store(false);
-    // Wake the worker so the join does not wait out the poll interval.
-    m_wakeup.notify_all();
-
-    if (m_thread.joinable())
-        m_thread.join();
-}
-
-void WatchManager::loop() {
-    while (!m_stopRequested.load()) {
-        WatchCallback cbCopy;
-        std::vector<WatchEntry> changed;
-
-        // (entry snapshot, per-entry trigger callback) pairs — fire after lock release.
-        std::vector<std::pair<WatchEntry, std::function<void(const WatchEntry &)>>> triggerFires;
-
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            cbCopy = m_callback;
-            for (auto &entry : m_entries) {
-                if (!entry.active)
-                    continue;
-
-                size_t sz = valueTypeSize(entry.type);
-                std::vector<uint8_t> newVal(sz);
-
-                if (Memory::read(entry.address, newVal.data(), sz) != Status::Success)
-                    continue;
-
-                entry.previousValue = entry.currentValue;
-                entry.currentValue = newVal;
-
-                if (entry.currentValue != entry.previousValue) {
-                    entry.hasChanged = true;
-                    entry.changeCount++;
-                    entry.lastChangeTime = std::chrono::steady_clock::now();
-                    if (cbCopy) {
-                        changed.push_back(entry);
-                    }
-                } else {
-                    entry.hasChanged = false;
-                }
-
-                if (entry.hasTrigger && evaluateTrigger(entry) && entry.onTriggered) {
-                    triggerFires.push_back({entry, entry.onTriggered});
-                    if (entry.oneShot) {
-                        entry.hasTrigger = false;
-                        entry.onTriggered = nullptr;
-                    }
+            if (entry.hasTrigger && entry.onTriggered && triggerMatches(entry)) {
+                triggers.push_back({entry.onTriggered, entry});
+                if (entry.oneShot) {
+                    entry.hasTrigger = false;
+                    entry.onTriggered = nullptr;
                 }
             }
         }
-
-        for (auto &e : changed) {
-            cbCopy(e);
-        }
-        for (auto &pair : triggerFires) {
-            pair.second(pair.first);
-        }
-
-        // Wait on the stop flag rather than sleeping, so stop() takes effect
-        // immediately instead of after the current interval elapses.
-        {
-            std::unique_lock<std::mutex> wakeLock(m_wakeupMutex);
-            m_wakeup.wait_for(wakeLock, std::chrono::milliseconds(m_intervalMs.load()),
-                              [this] { return m_stopRequested.load(); });
-        }
     }
+    for (const auto &[callback, entry] : changes)
+        callback(entry);
+    for (const auto &[callback, entry] : triggers)
+        callback(entry);
 }
 
 std::vector<WatchEntry> WatchManager::entries() const {

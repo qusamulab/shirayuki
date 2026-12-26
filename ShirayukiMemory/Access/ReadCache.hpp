@@ -38,7 +38,11 @@ class ReadCache {
         std::vector<uint8_t> bytes;
         uint64_t timestampMs = 0;
     };
-    std::vector<std::pair<uintptr_t, Entry>> m_entries;
+    using Entries = std::vector<std::pair<uintptr_t, Entry>>;
+
+    Entries::iterator find(uintptr_t address);
+
+    Entries m_entries;
     uint32_t m_ttlMs = 0;
 
     static uint64_t nowMs();

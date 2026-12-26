@@ -1,48 +1,37 @@
 #include "Process/Image.hpp"
 #include <dlfcn.h>
-
 #include <mach-o/dyld.h>
 
 namespace Shirayuki {
 
+static ImageInfo imageAtIndex(uint32_t index) {
+    ImageInfo info;
+    info.name = _dyld_get_image_name(index) ?: "";
+    info.base = reinterpret_cast<uintptr_t>(_dyld_get_image_header(index));
+    info.slide = _dyld_get_image_vmaddr_slide(index);
+    return info;
+}
+
 ImageInfo Image::find(const std::string &imageName) {
-    uint32_t count = _dyld_image_count();
+    const uint32_t count = _dyld_image_count();
     for (uint32_t i = 0; i < count; i++) {
         const char *name = _dyld_get_image_name(i);
-        if (!name)
-            continue;
-
-        std::string path(name);
-        if (path == imageName || path.find(imageName) != std::string::npos) {
-            ImageInfo info;
-            info.name = path;
-            info.base = (uintptr_t)_dyld_get_image_header(i);
-            info.slide = _dyld_get_image_vmaddr_slide(i);
-            return info;
-        }
+        if (name && std::string(name).find(imageName) != std::string::npos)
+            return imageAtIndex(i);
     }
     return {};
 }
 
 ImageInfo Image::getBase() {
-    ImageInfo info;
-    info.name = _dyld_get_image_name(0);
-    info.base = (uintptr_t)_dyld_get_image_header(0);
-    info.slide = _dyld_get_image_vmaddr_slide(0);
-    return info;
+    return imageAtIndex(0);
 }
 
 std::vector<ImageInfo> Image::listAll() {
     std::vector<ImageInfo> images;
-    uint32_t count = _dyld_image_count();
+    const uint32_t count = _dyld_image_count();
     images.reserve(count);
-    for (uint32_t i = 0; i < count; i++) {
-        ImageInfo info;
-        info.name = _dyld_get_image_name(i) ?: "";
-        info.base = (uintptr_t)_dyld_get_image_header(i);
-        info.slide = _dyld_get_image_vmaddr_slide(i);
-        images.push_back(info);
-    }
+    for (uint32_t i = 0; i < count; i++)
+        images.push_back(imageAtIndex(i));
     return images;
 }
 

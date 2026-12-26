@@ -20,10 +20,8 @@ std::vector<uintptr_t> findPatternInImage(const ImageInfo &img, const std::strin
 // only naturally-aligned values are reported, which is what a typed scan wants.
 // Pass 1 for a byte-granular search.
 //
-// Reads a copy of the range through Memory::read rather than dereferencing it.
-// Region lists come from a vm_region snapshot, so by the time a scan runs the
-// host app may already have freed or unmapped the range — a direct load would
-// fault the whole process, where a failed read merely skips that chunk.
+// Like every scan here, reads the range through Memory::forEachChunk rather than
+// dereferencing it, so memory the host app has since unmapped is skipped.
 std::vector<uintptr_t> findValueBytes(uintptr_t start, size_t len, const uint8_t *needle,
                                       size_t width, size_t stride = 0);
 

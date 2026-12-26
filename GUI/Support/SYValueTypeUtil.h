@@ -36,11 +36,6 @@ inline NSString *canonicalTag(Shirayuki::ValueType type) {
     return @(Shirayuki::ValueFormat::toTag(type).c_str());
 }
 
-/// Byte width of a type tag.
-inline size_t sizeOfTag(NSString *typeStr) {
-    return Shirayuki::valueTypeSize(fromString(typeStr));
-}
-
 /// Parse user input into bytes. Returns bytes written, 0 on failure; `buf` is
 /// zeroed either way. Never throws.
 inline size_t parseValue(NSString *input, NSString *typeStr,

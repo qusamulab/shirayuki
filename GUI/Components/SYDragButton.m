@@ -1,4 +1,5 @@
 #import "SYDragButton.h"
+#import "SYFeedback.h"
 #import "SYTheme.h"
 
 @implementation SYDragButton {
@@ -107,10 +108,7 @@
 }
 
 - (void)handleTap {
-    // Haptic
-    UIImpactFeedbackGenerator *haptic =
-        [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-    [haptic impactOccurred];
+    SYHaptic(UIImpactFeedbackStyleMedium);
 
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         [UIView animateWithDuration:0.1

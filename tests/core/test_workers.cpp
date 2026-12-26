@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <thread>
 
 using namespace Shirayuki;
@@ -199,6 +200,90 @@ static void testRestartCycles() {
     SY_CHECK(!fm.isRunning());
 }
 
+// Auto-increment adds to whatever is in memory, wrapping at the value's width.
+static void testFreezeAutoIncrement() {
+    FreezeManager fm;
+
+    volatile int16_t target = 100;
+    const int16_t initial = 100;
+    const uint64_t id = fm.add(reinterpret_cast<uintptr_t>(&target), &initial, sizeof(initial),
+                               ValueType::Int16, "");
+    fm.setAutoIncrement(id, true, 5);
+    fm.start(kMinWorkerIntervalMs);
+    SY_CHECK(waitUntil([&] { return static_cast<int16_t>(target) >= 120; }));
+    fm.stop();
+    SY_CHECK_EQ(static_cast<int16_t>(target) % 5, 0);
+
+    auto entry = fm.getEntry(id);
+    SY_CHECK(entry.has_value());
+    if (entry) {
+        SY_CHECK(entry->autoIncrement);
+        int16_t stored = 0;
+        SY_CHECK_EQ(entry->value.size(), sizeof(stored));
+        std::memcpy(&stored, entry->value.data(), sizeof(stored));
+        SY_CHECK_EQ(stored, static_cast<int16_t>(target));
+    }
+    SY_CHECK(!fm.getEntry(id + 1).has_value());
+}
+
+static void testFreezeUpdateValue() {
+    FreezeManager fm;
+    volatile float target = 0;
+    const uint64_t id = fm.addValue(reinterpret_cast<uintptr_t>(&target), 1.5f, "speed");
+    auto entry = fm.getEntry(id);
+    SY_CHECK(entry && entry->type == ValueType::Float32 && entry->label == "speed");
+
+    const float next = 2.5f;
+    fm.updateValue(id, &next, sizeof(next));
+    fm.start(kMinWorkerIntervalMs);
+    SY_CHECK(waitUntil([&] { return static_cast<float>(target) == next; }));
+    fm.removeAll();
+    SY_CHECK_EQ(fm.count(), 0u);
+}
+
+// A one-shot trigger fires once, on the right side of a numeric threshold, and
+// from outside the manager's lock.
+static void testWatchTrigger() {
+    WatchManager wm;
+    volatile int32_t target = 1;
+    const int32_t threshold = 100;
+    const uint64_t id = wm.add(reinterpret_cast<uintptr_t>(&target), ValueType::Int32, "");
+
+    std::atomic<int> fired{0};
+    std::atomic<size_t> countSeen{0};
+    wm.setTrigger(id, CompareMode::GreaterThan, &threshold, sizeof(threshold), true,
+                  [&](const WatchEntry &) {
+                      countSeen = wm.count();
+                      fired++;
+                  });
+    wm.start(kMinWorkerIntervalMs);
+    waitBriefly();
+    SY_CHECK_EQ(fired.load(), 0);
+
+    target = 256;
+    SY_CHECK(waitUntil([&] { return fired.load() > 0; }));
+    target = 512;
+    waitBriefly();
+    SY_CHECK_EQ(fired.load(), 1);
+    SY_CHECK_EQ(countSeen.load(), 1u);
+
+    wm.setTrigger(id, CompareMode::Decreased, nullptr, 0, false,
+                  [&](const WatchEntry &) { fired++; });
+    wm.clearTrigger(id);
+    target = 3;
+    waitBriefly();
+    SY_CHECK_EQ(fired.load(), 1);
+
+    wm.setActive(id, false);
+    waitBriefly();
+    const uint64_t changes = wm.entries().front().changeCount;
+    target = 4;
+    waitBriefly();
+    SY_CHECK_EQ(wm.entries().front().changeCount, changes);
+    wm.remove(id);
+    SY_CHECK_EQ(wm.count(), 0u);
+}
+
 // Interval must be clamped: 0 would spin, and an unbounded value would stall
 // shutdown.
 static void testIntervalIsClamped() {
@@ -217,6 +302,9 @@ static void run() {
     testStopIsPrompt();
     testRestartCycles();
     testIntervalIsClamped();
+    testFreezeAutoIncrement();
+    testFreezeUpdateValue();
+    testWatchTrigger();
 }
 
 SY_MAIN("test_workers")

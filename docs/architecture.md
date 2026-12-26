@@ -9,7 +9,13 @@ GUI/Controllers/        panel lifecycle and routing; Layout / Actions categories
         ├── Support/    input parsing, dispatch, C++ scan bridge
         └── Handlers/   one ObjC++ handler per tab and SYTabHandler protocol
                 │
-ShirayukiMemory/        pure C++ — Mach VM, scanning, patching, persistence
+ShirayukiMemory/        pure C++
+        ├── Session/    JSON and session files
+        ├── Workers/    polling thread, freeze and watch managers
+        ├── Scan/       value, pattern, group and pointer scans
+        ├── Process/    images, threads, disassembly, speedhack
+        ├── Access/     reading, writing, patching, snapshots, hex
+        └── Values/     value types, parsing, formatting
 ```
 
 ## The layering rule
@@ -27,13 +33,20 @@ used `NSJSONSerialization` to read files whose writer was hand-rolled C++. The t
 halves were not round-trip compatible, and nothing noticed because the read path
 had no caller. It is now `Session.cpp` on a small in-tree `Json` reader/writer.
 
+## Core folders
+
+Each folder depends only on ones below it in the diagram, never in a cycle.
+`Values/` depends on none of them. Headers are included by folder, for example
+`"Scan/Scanner.hpp"`, which keeps `ShirayukiMemory/` the only include path a client
+needs. The umbrella header and `ShirayukiConfig.hpp` stay at the root.
+
 ## Feature headers
 
-Each core API has a matching header: `Memory.hpp`, `Image.hpp`, `Scanner.hpp`,
-`ValueFormat.hpp`, `Patch.hpp`, `Hex.hpp` and `Disasm.hpp`. Implementations include
+Each core API has a matching header, such as `Access/Memory.hpp` or
+`Scan/Scanner.hpp`. Implementations include
 only their dependencies. `ShirayukiMemory.hpp` still includes these APIs for
 existing clients, so the public umbrella remains compatible. Additional APIs
-such as `Freeze.hpp` and `Session.hpp` remain explicit includes.
+such as `Workers/Freeze.hpp` and `Session/Session.hpp` remain explicit includes.
 
 ## The C++/ObjC boundary
 
@@ -102,8 +115,9 @@ freeze.
 **Never dereference target memory directly.** Region lists come from a
 `vm_region` snapshot while the host app keeps running, so a range that was mapped
 when it was listed can be freed moments later. A direct load faults the whole host
-process; a failed `Memory::read` only skips a chunk. `Scanner` reads chunked
-copies, with overlap so a match straddling a chunk boundary is found exactly once.
+process; a failed `Memory::read` only skips a chunk. `Scanner`, `GroupScan` and
+`PointerScan` all go through `Memory::forEachChunk`, which reads chunked copies
+with overlap so a match straddling a chunk boundary is found exactly once.
 
 **Check read and write status.** A failed read leaving a zeroed buffer is
 indistinguishable from a real `0`. `Memory::readValue` returns `Status`;
@@ -124,11 +138,12 @@ Mach-O `__DATA*` segment bounds.
 
 ## Background workers
 
-`FreezeManager` (16 ms) and `WatchManager` (100 ms) each own a thread.
+`FreezeManager` (16 ms) and `WatchManager` (100 ms) each own a `PollingWorker`,
+which runs one pass, waits for the interval, and repeats.
 
-- Both are mutex-guarded, and **callbacks fire outside the lock** — deliberately,
+- Both managers are mutex-guarded, and **callbacks fire outside the lock** — deliberately,
   to avoid re-entering the manager from a callback.
-- Both wait on a `condition_variable` rather than sleeping, so `stop()` returns
+- The worker waits on a `condition_variable` rather than sleeping, so `stop()` returns
   promptly instead of blocking for a whole interval.
 - `start()`/`stop()` are serialised: assigning to a still-joinable `std::thread`
   calls `std::terminate`.
@@ -165,6 +180,10 @@ data methods. Optional hooks cover row selection, deletion, long-press and row
 height.
 
 `ShirayukiViewController` owns the handler array and routes to the selected one.
+
+Handlers keep core types (`Patch`, `ThreadInfo`, `PointerChain`) as their row
+model. Freeze and Watch keep none: their rows read the manager's own list, so the
+table cannot disagree with what the worker is doing.
 
 View construction lives in `ShirayukiViewController+Layout.mm`; action sheets and
 memory editing live in `+Actions.mm`. `+Private.h` shares internal properties

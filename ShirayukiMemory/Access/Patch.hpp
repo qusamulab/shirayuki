@@ -33,7 +33,13 @@ class Patch {
 
     bool apply();
     bool restore();
+    // Whether memory holds the patch bytes right now.
     bool isApplied() const;
+    // Whether the last successful operation was apply() rather than restore().
+    // Unlike isApplied(), unaffected by the host app overwriting the address.
+    bool isEnabled() const {
+        return m_applied;
+    }
 
     std::vector<uint8_t> originalBytes() const {
         return m_origBytes;
@@ -41,11 +47,15 @@ class Patch {
     std::vector<uint8_t> patchBytes() const {
         return m_patchBytes;
     }
+    // Bytes at the address right now. Empty when they cannot be read.
     std::string currentHex() const;
     std::string originalHex() const;
     std::string patchHex() const;
 
   private:
+    bool setApplied(bool applied);
+    std::vector<uint8_t> currentBytes() const;
+
     uintptr_t m_address = 0;
     std::vector<uint8_t> m_origBytes;
     std::vector<uint8_t> m_patchBytes;

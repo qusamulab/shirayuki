@@ -1,4 +1,6 @@
 #import "SYFreezeHandler.h"
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
@@ -8,19 +10,9 @@
 
 using namespace Shirayuki;
 
-@interface SYFreezeHandler ()
-@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *entries;
-@end
-
+// FreezeManager owns the entries. The rows show its list directly rather than a
+// copy that could disagree with what the worker is writing.
 @implementation SYFreezeHandler
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _entries = [NSMutableArray new];
-    }
-    return self;
-}
 
 - (NSString *)tabTitle {
     return @"Freeze";
@@ -39,25 +31,16 @@ using namespace Shirayuki;
 }
 
 - (void)performAction:(NSString *)input {
-    NSArray *parts = [input componentsSeparatedByString:@" "];
-    if (parts.count < 2) {
-        [SYToast show:@"Format: 0xADDR VALUE" type:SYToastWarning];
+    SYCommand *command = [SYCommand parse:input minArgs:1];
+    if (!command.ok) {
+        [SYToast show:command.error type:SYToastError];
         return;
     }
+    NSString *valStr = [command argAt:0];
+    NSString *typeStr = [command argAt:1 or:@"i32"];
 
-    unsigned long long addr = strtoull([parts[0] UTF8String], NULL, 16);
-    if (!addr) {
-        [SYToast show:@"Invalid address" type:SYToastError];
-        return;
-    }
-    NSString *valStr = parts[1];
-    NSString *typeStr = parts.count > 2 ? parts[2] : @"i32";
-
-    // ValueFormat::fromTag accepts both the short labels ("f32") and the
-    // canonical tags ("float"), so the translation dictionary this replaces is
-    // gone. It also silently accepted anything it did not recognise, freezing as
-    // int32 while labelling the row with whatever was typed; an unknown tag is
-    // now reported.
+    // Report an unknown tag. Falling back to int32 would freeze the address as a
+    // type the user did not ask for.
     ValueType vtype = ValueType::Int32;
     if (!SYValueTypeUtil::tryFromString(typeStr, vtype)) {
         [SYToast show:[NSString stringWithFormat:@"Unknown type: %@", typeStr] type:SYToastError];
@@ -74,9 +57,8 @@ using namespace Shirayuki;
     }
 
     auto &fm = FreezeManager::shared();
-    uint64_t fid = fm.add(addr, buf, valSize, vtype, "");
-    // IDs start at 1, so 0 means the entry was not added. Ignoring this left a
-    // row on screen claiming FROZEN with nothing behind it.
+    uint64_t fid = fm.add(command.address, buf, valSize, vtype, "");
+    // IDs start at 1, so 0 means the entry was not added.
     if (fid == 0) {
         [SYToast show:@"Could not add freeze" type:SYToastError];
         return;
@@ -85,71 +67,64 @@ using namespace Shirayuki;
     if (!fm.isRunning())
         fm.start(kFreezeIntervalMs);
 
-    // Store the canonical tag and the value as it was actually parsed. Storing
-    // the raw input meant the row echoed whatever was typed — including a tag
-    // that had silently fallen back to int32, labelling the row with a type it
-    // was not frozen as.
-    NSMutableDictionary *entry = [@{
-        @"id" : @(fid),
-        @"address" : @(addr),
-        @"value" : SYValueTypeUtil::formatValue(buf, canonicalType),
-        @"type" : canonicalType,
-        @"active" : @YES
-    } mutableCopy];
-    [_entries addObject:entry];
-
-    [SYToast show:[NSString stringWithFormat:@"Frozen 0x%llX = %@", addr, valStr]
-             type:SYToastSuccess];
+    [SYToast
+        show:[NSString stringWithFormat:@"Frozen %@ = %@", SYFormatAddress(command.address), valStr]
+        type:SYToastSuccess];
     [self.viewController reloadTable];
 }
 
 - (void)removeAll {
     FreezeManager::shared().removeAll();
-    [_entries removeAllObjects];
     [SYToast show:@"All freezes removed" type:SYToastInfo];
     [self.viewController reloadTable];
 }
 
 - (NSInteger)numberOfRows {
-    return _entries.count;
+    return FreezeManager::shared().count();
+}
+
+- (std::optional<FreezeEntry>)entryForRow:(NSInteger)row {
+    auto entries = FreezeManager::shared().entries();
+    if (row < 0 || row >= (NSInteger)entries.size())
+        return std::nullopt;
+    return entries[row];
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
+    auto entry = [self entryForRow:row];
+    if (!entry)
+        return cell;
 
-    NSDictionary *entry = _entries[row];
-    BOOL active = [entry[@"active"] boolValue];
-    BOOL autoInc = [entry[@"autoIncrement"] boolValue];
+    NSString *badge = @"PAUSED";
+    NSString *icon = @"lock.open";
+    UIColor *color = [SYTheme textMuted];
+    if (entry->autoIncrement) {
+        badge = @"INC";
+        icon = @"arrow.up.circle.fill";
+        color = [SYTheme warning];
+    } else if (entry->active) {
+        badge = @"FROZEN";
+        icon = @"lock.fill";
+        color = [SYTheme accent];
+    }
 
-    NSString *badgeText = autoInc ? @"INC" : (active ? @"FROZEN" : @"PAUSED");
-    UIColor *badgeColor =
-        autoInc ? [SYTheme warning] : (active ? [SYTheme accent] : [SYTheme textMuted]);
-    NSString *icon = autoInc ? @"arrow.up.circle.fill" : (active ? @"lock.fill" : @"lock.open");
-    UIColor *iconColor =
-        autoInc ? [SYTheme warning] : (active ? [SYTheme accent] : [SYTheme textMuted]);
-
-    [cell
-        configureWithIcon:[SYTheme icon:icon size:14 color:iconColor]
-                    title:[NSString
-                              stringWithFormat:@"0x%llX", [entry[@"address"] unsignedLongLongValue]]
-                   detail:[NSString stringWithFormat:@"= %@ (%@)", entry[@"value"], entry[@"type"]]
-                    badge:badgeText
-               badgeColor:badgeColor];
+    NSString *type = SYValueTypeUtil::canonicalTag(entry->type);
+    NSString *value = SYValueTypeUtil::formatValue(entry->value.data(), type);
+    [cell configureWithIcon:[SYTheme icon:icon size:14 color:color]
+                      title:SYFormatAddress(entry->address)
+                     detail:[NSString stringWithFormat:@"= %@ (%@)", value, type]
+                      badge:badge
+                 badgeColor:color];
     return cell;
 }
 
 - (void)didSelectRow:(NSInteger)row {
-    NSMutableDictionary *entry = _entries[row];
-    BOOL active = ![entry[@"active"] boolValue];
-    entry[@"active"] = @(active);
-
-    uint64_t fid = [entry[@"id"] unsignedLongLongValue];
-    FreezeManager::shared().setActive(fid, active);
-
-    UIImpactFeedbackGenerator *haptic =
-        [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
-
+    auto entry = [self entryForRow:row];
+    if (!entry)
+        return;
+    FreezeManager::shared().setActive(entry->id, !entry->active);
+    SYHaptic(UIImpactFeedbackStyleLight);
     [self.viewController reloadTable];
 }
 
@@ -157,29 +132,23 @@ using namespace Shirayuki;
     return YES;
 }
 - (void)deleteRow:(NSInteger)row {
-    uint64_t fid = [_entries[row][@"id"] unsignedLongLongValue];
-    FreezeManager::shared().remove(fid);
-    [_entries removeObjectAtIndex:row];
+    if (auto entry = [self entryForRow:row])
+        FreezeManager::shared().remove(entry->id);
 }
 
 - (void)didLongPressRow:(NSInteger)row {
-    uintptr_t addr = [_entries[row][@"address"] unsignedLongLongValue];
-    [UIPasteboard generalPasteboard].string =
-        [NSString stringWithFormat:@"0x%lX", (unsigned long)addr];
-    [SYToast show:@"Address copied" type:SYToastInfo];
+    if (auto entry = [self entryForRow:row])
+        SYCopy(SYFormatAddress(entry->address), @"Address copied");
 }
 
 - (void)toggleAutoIncrementForRow:(NSInteger)row {
-    if (row >= (NSInteger)_entries.count)
+    auto entry = [self entryForRow:row];
+    if (!entry)
         return;
-    NSMutableDictionary *entry = _entries[row];
-    uint64_t fid = [entry[@"id"] unsignedLongLongValue];
-    BOOL current = [entry[@"autoIncrement"] boolValue];
-    BOOL next = !current;
-    entry[@"autoIncrement"] = @(next);
-    FreezeManager::shared().setAutoIncrement(fid, next, 1);
-    NSString *msg = next ? @"Auto-increment ON" : @"Auto-increment OFF";
-    [SYToast show:msg type:next ? SYToastSuccess : SYToastInfo];
+    const BOOL enable = !entry->autoIncrement;
+    FreezeManager::shared().setAutoIncrement(entry->id, enable, 1);
+    [SYToast show:enable ? @"Auto-increment ON" : @"Auto-increment OFF"
+             type:enable ? SYToastSuccess : SYToastInfo];
     [self.viewController reloadTable];
 }
 

@@ -3,12 +3,30 @@
 
 #include "ShirayukiConfig.hpp"
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace Shirayuki {
 
 // --- Search value type ---
 enum class ValueType { Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float32, Float64 };
+
+// The ValueType describing a C++ arithmetic type, chosen by width and signedness.
+template <typename T> constexpr ValueType valueTypeOf() {
+    static_assert(std::is_arithmetic<T>::value && sizeof(T) <= kMaxValueSize,
+                  "no ValueType describes this type");
+    constexpr bool isSigned = std::is_signed<T>::value;
+    if constexpr (std::is_floating_point<T>::value)
+        return sizeof(T) == 4 ? ValueType::Float32 : ValueType::Float64;
+    else if constexpr (sizeof(T) == 1)
+        return isSigned ? ValueType::Int8 : ValueType::UInt8;
+    else if constexpr (sizeof(T) == 2)
+        return isSigned ? ValueType::Int16 : ValueType::UInt16;
+    else if constexpr (sizeof(T) == 4)
+        return isSigned ? ValueType::Int32 : ValueType::UInt32;
+    else
+        return isSigned ? ValueType::Int64 : ValueType::UInt64;
+}
 
 size_t valueTypeSize(ValueType type);
 std::string valueTypeLabel(ValueType type);
@@ -28,6 +46,14 @@ enum class CompareMode {
     GreaterThan,
     LessThan,
 };
+
+// Whether `current` satisfies `mode`. Changed, Unchanged, Increased and Decreased
+// compare against `previous`; Exact, GreaterThan and LessThan against `target`.
+// Each must hold valueTypeSize(type) bytes, or be null when unavailable — a mode
+// whose operand is null never matches.
+bool matchesCompareMode(CompareMode mode, ValueType type, const uint8_t *current,
+                        const uint8_t *previous, const uint8_t *target);
+
 // --- Value formatting and parsing ---
 namespace ValueFormat {
 // Format raw bytes as a plain value string, with no decoration. Guaranteed

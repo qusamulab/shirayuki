@@ -2,12 +2,11 @@
 #define SHIRAYUKI_WATCHPOINT_HPP
 
 #include "Values/ValueFormat.hpp"
-#include <atomic>
+#include "Workers/PollingWorker.hpp"
 #include <chrono>
-#include <condition_variable>
 #include <functional>
 #include <mutex>
-#include <thread>
+#include <string>
 #include <vector>
 
 namespace Shirayuki {
@@ -52,7 +51,6 @@ class WatchManager {
     /// Constructible directly so tests can own an instance with a known, empty
     /// state instead of mutating the process-wide one.
     WatchManager() = default;
-    ~WatchManager();
 
     WatchManager(const WatchManager &) = delete;
     WatchManager &operator=(const WatchManager &) = delete;
@@ -77,17 +75,16 @@ class WatchManager {
     // Set change callback
     void setCallback(WatchCallback callback);
 
-    // Start/stop polling.
-    //
-    // stop() joins the worker; the worker waits on a condition variable rather
-    // than sleeping, so that join is bounded by one pass rather than by the poll
-    // interval. Callers on the main thread can therefore stop the worker without
-    // stalling the UI for an interval. The interval is clamped to
-    // [kMinWorkerIntervalMs, kMaxWorkerIntervalMs].
-    void start(uint32_t intervalMs = kWatchIntervalMs);
-    void stop();
+    // Start/stop polling and set its interval. stop() does not wait out the
+    // interval, so the main thread can call it. See PollingWorker.
+    void start(uint32_t intervalMs = kWatchIntervalMs) {
+        m_worker.start(intervalMs);
+    }
+    void stop() {
+        m_worker.stop();
+    }
     bool isRunning() const {
-        return m_running.load();
+        return m_worker.isRunning();
     }
 
     // Get entries
@@ -100,23 +97,19 @@ class WatchManager {
     }
 
   private:
-    void loop();
+    // One pass over the entries, on the worker thread.
+    void pollAll();
+
+    // Requires m_mutex to be held.
+    WatchEntry *find(uint64_t id);
 
     mutable std::mutex m_mutex;
     std::vector<WatchEntry> m_entries;
-
-    // Serialises start() against stop(): assigning to a still-joinable
-    // std::thread calls std::terminate.
-    std::mutex m_lifecycleMutex;
-    std::condition_variable m_wakeup;
-    std::mutex m_wakeupMutex;
-
-    std::atomic<bool> m_running{false};
-    std::atomic<bool> m_stopRequested{false};
-    std::thread m_thread;
-    std::atomic<uint32_t> m_intervalMs{kWatchIntervalMs};
     uint64_t m_nextId = 1;
     WatchCallback m_callback;
+
+    // Last, so it is joined before the members above are destroyed.
+    PollingWorker m_worker{kWatchIntervalMs, [this] { pollAll(); }};
 };
 
 } // namespace Shirayuki

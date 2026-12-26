@@ -3,6 +3,12 @@
 #import "SYTabHandler.h"
 #import "ShirayukiViewController.h"
 
+// Tag of the narrow bar's Reset button. The others carry their CompareMode.
+static const NSInteger kNarrowResetTag = -1;
+
+// Used by tabs that do not implement rowHeight.
+static const CGFloat kDefaultRowHeight = 56;
+
 @class SYPanelTabBar, SYSearchHandler, SYPatchHandler, SYFreezeHandler, SYWatchHandler,
     SYSearchHistoryView;
 
@@ -31,6 +37,7 @@
 @property (nonatomic, strong) SYFreezeHandler *freezeHandler;
 @property (nonatomic, strong) SYWatchHandler *watchHandler;
 - (id<SYTabHandler>)currentHandler;
+- (BOOL)currentHandlerIsBusy;
 - (void)closeTapped;
 - (void)tabTapped:(UIButton *)sender;
 - (void)updateTypeMenu;
@@ -52,6 +59,5 @@
 
 @interface ShirayukiViewController (Actions)
 - (void)actionLongPressed:(UILongPressGestureRecognizer *)gesture;
-- (void)showBatchModifyAlert;
-- (void)presentActionSheet:(UIAlertController *)sheet sourceView:(UIView *)source;
+- (void)showFreezeOptionsForRow:(NSInteger)row sourceView:(UIView *)source;
 @end

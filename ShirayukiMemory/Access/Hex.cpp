@@ -9,36 +9,41 @@
 
 namespace Shirayuki {
 
+bool Hex::parseByte(const std::string &token, uint8_t &out) {
+    unsigned int value;
+    std::istringstream ss(token);
+    if (!(ss >> std::hex >> value) || value > 0xFF)
+        return false;
+    out = static_cast<uint8_t>(value);
+    return true;
+}
+
+bool Hex::isWildcard(const std::string &token) {
+    return token == "?" || token == "??";
+}
+
 std::vector<uint8_t> Hex::toBytes(const std::string &hex) {
     std::vector<uint8_t> bytes;
+    uint8_t byte = 0;
 
-    if (hex.find(' ') != std::string::npos || hex.find('?') != std::string::npos) {
+    if (hex.find_first_of(" ?") != std::string::npos) {
         std::istringstream ss(hex);
         std::string token;
         while (ss >> token) {
-            if (token == "?" || token == "??") {
-                bytes.push_back(0);
-                continue;
-            }
-            unsigned int val;
-            std::istringstream hexSS(token);
-            if (!(hexSS >> std::hex >> val) || val > 0xFF)
+            if (isWildcard(token))
+                byte = 0;
+            else if (!parseByte(token, byte))
                 return {};
-            bytes.push_back(static_cast<uint8_t>(val));
+            bytes.push_back(byte);
         }
         return bytes;
     }
 
-    if (hex.length() >= 2) {
-        for (size_t i = 0; i + 1 < hex.length(); i += 2) {
-            unsigned int val;
-            std::istringstream hexSS(hex.substr(i, 2));
-            if (!(hexSS >> std::hex >> val))
-                return {};
-            bytes.push_back(static_cast<uint8_t>(val));
-        }
+    for (size_t i = 0; i + 1 < hex.length(); i += 2) {
+        if (!parseByte(hex.substr(i, 2), byte))
+            return {};
+        bytes.push_back(byte);
     }
-
     return bytes;
 }
 

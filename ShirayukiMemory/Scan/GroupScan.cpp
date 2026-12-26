@@ -34,33 +34,34 @@ std::vector<uintptr_t> GroupScanner::scan(const GroupPattern &pattern, size_t ma
         }
     }
 
-    auto regions = Memory::listRegionsFiltered(RegionFilter::ReadWrite);
-    for (auto &r : regions) {
+    const size_t anchorLen = anchor->value.size();
+    if (!anchorLen)
+        return results;
+
+    for (const auto &region : Memory::listRegionsFiltered(RegionFilter::ReadWrite)) {
         if (results.size() >= maxResults)
             break;
-        if (r.size > kMaxRegionSize)
+        if (region.size > kMaxRegionSize)
             continue;
 
         // Byte-by-byte anchor sweep. memcmp keeps the anchor check type-agnostic
         // so future anchor types (mixed integer/float/string) work without changes.
-        const uint8_t *buf = reinterpret_cast<const uint8_t *>(r.start);
-        size_t anchorLen = anchor->value.size();
-        if (anchorLen == 0 || r.size < anchorLen)
-            continue;
+        Memory::forEachChunk(
+            region.start, region.size, anchorLen - 1, [&](const MemoryChunk &chunk) {
+                for (size_t i = 0; i < chunk.reportLimit && i + anchorLen <= chunk.size; i++) {
+                    if (memcmp(chunk.data + i, anchor->value.data(), anchorLen) != 0)
+                        continue;
 
-        for (size_t i = 0; i + anchorLen <= r.size; i++) {
-            if (memcmp(buf + i, anchor->value.data(), anchorLen) != 0)
-                continue;
-
-            // Adjust `base` so that anchor.offset lands at (r.start + i).
-            uintptr_t base =
-                static_cast<uintptr_t>(static_cast<int64_t>(r.start + i) - anchor->offset);
-            if (matchAt(base, pattern)) {
-                results.push_back(base);
-                if (results.size() >= maxResults)
-                    break;
-            }
-        }
+                    // Adjust `base` so that anchor.offset lands on the match.
+                    const uintptr_t base = static_cast<uintptr_t>(
+                        static_cast<int64_t>(chunk.address + i) - anchor->offset);
+                    if (matchAt(base, pattern))
+                        results.push_back(base);
+                    if (results.size() >= maxResults)
+                        return false;
+                }
+                return true;
+            });
     }
 
     return results;

@@ -10,51 +10,7 @@
 
 namespace Shirayuki {
 
-size_t valueTypeSize(ValueType type) {
-    switch (type) {
-        case ValueType::Int8:
-        case ValueType::UInt8:
-            return 1;
-        case ValueType::Int16:
-        case ValueType::UInt16:
-            return 2;
-        case ValueType::Int32:
-        case ValueType::UInt32:
-        case ValueType::Float32:
-            return 4;
-        case ValueType::Int64:
-        case ValueType::UInt64:
-        case ValueType::Float64:
-            return 8;
-    }
-    return kDefaultValueSize;
-}
-
-std::string valueTypeLabel(ValueType type) {
-    switch (type) {
-        case ValueType::Int8:
-            return "i8";
-        case ValueType::UInt8:
-            return "u8";
-        case ValueType::Int16:
-            return "i16";
-        case ValueType::UInt16:
-            return "u16";
-        case ValueType::Int32:
-            return "i32";
-        case ValueType::UInt32:
-            return "u32";
-        case ValueType::Int64:
-            return "i64";
-        case ValueType::UInt64:
-            return "u64";
-        case ValueType::Float32:
-            return "f32";
-        case ValueType::Float64:
-            return "f64";
-    }
-    return "?";
-}
+namespace {
 
 // Dispatch a callable at (buf, ValueType) to the concrete T for that type.
 // Centralizes the 10-case switch so each caller doesn't repeat it.
@@ -84,44 +40,50 @@ template <typename F> auto dispatchByType(ValueType type, F &&f) {
     return f((int32_t *)nullptr);
 }
 
-namespace {
-
-// --- Tag vocabulary -------------------------------------------------------
+// --- Type table -----------------------------------------------------------
 
 // One row per ValueType, in enumerator order. `canonical` is the stable
-// identifier written to sessions and JSON; `shortTag` mirrors valueTypeLabel so
-// a tag produced anywhere in the UI still resolves; `alt` covers the legacy
-// "float32"/"float64" spellings.
-struct TagRow {
+// identifier written to sessions and JSON; `label` is the compact form the UI
+// shows, accepted as a tag too; `alt` covers the legacy "float32"/"float64"
+// spellings.
+struct TypeRow {
     ValueType type;
+    size_t size;
     const char *canonical;
-    const char *shortTag;
+    const char *label;
     const char *alt;
 };
 
-constexpr TagRow kTagRows[] = {
-    {ValueType::Int8, "int8", "i8", nullptr},
-    {ValueType::UInt8, "uint8", "u8", nullptr},
-    {ValueType::Int16, "int16", "i16", nullptr},
-    {ValueType::UInt16, "uint16", "u16", nullptr},
-    {ValueType::Int32, "int32", "i32", nullptr},
-    {ValueType::UInt32, "uint32", "u32", nullptr},
-    {ValueType::Int64, "int64", "i64", nullptr},
-    {ValueType::UInt64, "uint64", "u64", nullptr},
-    {ValueType::Float32, "float", "f32", "float32"},
-    {ValueType::Float64, "double", "f64", "float64"},
+constexpr TypeRow kTypeRows[] = {
+    {ValueType::Int8, 1, "int8", "i8", nullptr},
+    {ValueType::UInt8, 1, "uint8", "u8", nullptr},
+    {ValueType::Int16, 2, "int16", "i16", nullptr},
+    {ValueType::UInt16, 2, "uint16", "u16", nullptr},
+    {ValueType::Int32, 4, "int32", "i32", nullptr},
+    {ValueType::UInt32, 4, "uint32", "u32", nullptr},
+    {ValueType::Int64, 8, "int64", "i64", nullptr},
+    {ValueType::UInt64, 8, "uint64", "u64", nullptr},
+    {ValueType::Float32, 4, "float", "f32", "float32"},
+    {ValueType::Float64, 8, "double", "f64", "float64"},
 };
 
-constexpr size_t kTagRowCount = sizeof(kTagRows) / sizeof(kTagRows[0]);
+constexpr size_t kTypeRowCount = sizeof(kTypeRows) / sizeof(kTypeRows[0]);
 
 // The table must stay aligned with the enum: one row per enumerator, in order,
 // so index == static_cast<size_t>(type).
-static_assert(kTagRowCount == static_cast<size_t>(ValueType::Float64) + 1,
-              "kTagRows must have one row per ValueType enumerator");
+constexpr bool typeRowsMatchEnum() {
+    for (size_t i = 0; i < kTypeRowCount; i++) {
+        if (static_cast<size_t>(kTypeRows[i].type) != i || kTypeRows[i].size > kMaxValueSize)
+            return false;
+    }
+    return kTypeRowCount == static_cast<size_t>(ValueType::Float64) + 1;
+}
+static_assert(typeRowsMatchEnum(), "kTypeRows must have one row per ValueType, in order");
 
-const TagRow &tagRow(ValueType type) {
+// Null when `type` was cast from an out-of-range integer.
+const TypeRow *typeRow(ValueType type) {
     const size_t i = static_cast<size_t>(type);
-    return i < kTagRowCount ? kTagRows[i] : kTagRows[static_cast<size_t>(ValueType::Int32)];
+    return i < kTypeRowCount ? &kTypeRows[i] : nullptr;
 }
 
 std::string trimmed(const std::string &s) {
@@ -223,6 +185,16 @@ template <typename T> bool parseFloating(const std::string &in, T &out) {
 
 } // namespace
 
+size_t valueTypeSize(ValueType type) {
+    const TypeRow *row = typeRow(type);
+    return row ? row->size : kDefaultValueSize;
+}
+
+std::string valueTypeLabel(ValueType type) {
+    const TypeRow *row = typeRow(type);
+    return row ? row->label : "?";
+}
+
 namespace ValueFormat {
 
 std::string format(const uint8_t *buf, ValueType type) {
@@ -297,9 +269,8 @@ bool tryFromTag(const std::string &tag, ValueType &out) {
     const std::string t = trimmed(tag);
     if (t.empty())
         return false;
-    for (size_t i = 0; i < kTagRowCount; i++) {
-        const TagRow &row = kTagRows[i];
-        if (t == row.canonical || t == row.shortTag || (row.alt && t == row.alt)) {
+    for (const TypeRow &row : kTypeRows) {
+        if (t == row.canonical || t == row.label || (row.alt && t == row.alt)) {
             out = row.type;
             return true;
         }
@@ -318,14 +289,15 @@ ValueType fromTag(const std::string &tag) {
 std::string toTag(ValueType type) {
     // The canonical tag, not valueTypeLabel: returning the short label made
     // fromTag(toTag(t)) collapse 9 of 10 types to Int32.
-    return tagRow(type).canonical;
+    const TypeRow *row = typeRow(type);
+    return row ? row->canonical : toTag(ValueType::Int32);
 }
 
 std::vector<std::string> allTags() {
     std::vector<std::string> tags;
-    tags.reserve(kTagRowCount);
-    for (size_t i = 0; i < kTagRowCount; i++)
-        tags.push_back(kTagRows[i].canonical);
+    tags.reserve(kTypeRowCount);
+    for (const TypeRow &row : kTypeRows)
+        tags.push_back(row.canonical);
     return tags;
 }
 
@@ -343,6 +315,32 @@ int compareTypedBytes(const uint8_t *a, const uint8_t *b, ValueType type) {
         memcpy(&vb, b, sizeof(T));
         return (va > vb) - (va < vb);
     });
+}
+
+bool matchesCompareMode(CompareMode mode, ValueType type, const uint8_t *current,
+                        const uint8_t *previous, const uint8_t *target) {
+    const bool usesTarget = mode == CompareMode::Exact || mode == CompareMode::GreaterThan ||
+                            mode == CompareMode::LessThan;
+    const uint8_t *reference = usesTarget ? target : previous;
+    if (!current || !reference)
+        return false;
+
+    // Equality is bytewise, so an unchanged NaN counts as unchanged. Ordering has
+    // to go through the type.
+    switch (mode) {
+        case CompareMode::Exact:
+        case CompareMode::Unchanged:
+            return memcmp(current, reference, valueTypeSize(type)) == 0;
+        case CompareMode::Changed:
+            return memcmp(current, reference, valueTypeSize(type)) != 0;
+        case CompareMode::Increased:
+        case CompareMode::GreaterThan:
+            return compareTypedBytes(current, reference, type) > 0;
+        case CompareMode::Decreased:
+        case CompareMode::LessThan:
+            return compareTypedBytes(current, reference, type) < 0;
+    }
+    return false;
 }
 
 } // namespace Shirayuki
