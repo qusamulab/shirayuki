@@ -20,55 +20,17 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = Shirayuki
 
-Shirayuki_FILES = Tweak/Tweak.xm \
-	ShirayukiMemory/Memory.cpp \
-	ShirayukiMemory/Image.cpp \
-	ShirayukiMemory/Scanner.cpp \
-	ShirayukiMemory/Disasm.cpp \
-	ShirayukiMemory/Hex.cpp \
-	ShirayukiMemory/Patch.cpp \
-	ShirayukiMemory/ValueFormat.cpp \
-	ShirayukiMemory/Freeze.cpp \
-	ShirayukiMemory/GroupScan.cpp \
-	ShirayukiMemory/PointerScan.cpp \
-	ShirayukiMemory/ReadCache.cpp \
-	ShirayukiMemory/Snapshot.cpp \
-	ShirayukiMemory/Speedhack.cpp \
-	ShirayukiMemory/ThreadList.cpp \
-	ShirayukiMemory/Watchpoint.cpp \
-	ShirayukiMemory/Json.cpp \
-	ShirayukiMemory/Session.cpp \
-	GUI/Controllers/ShirayukiWindow.m \
-	GUI/Controllers/ShirayukiViewController.mm \
-	GUI/Controllers/ShirayukiViewController+Layout.mm \
-	GUI/Controllers/ShirayukiViewController+Actions.mm \
-	GUI/Appearance/SYTheme.m \
-	GUI/Appearance/SYAppearance.m \
-	GUI/Components/SYPanelHeader.m \
-	GUI/Components/SYPanelTabBar.m \
-	GUI/Components/SYResultCell.m \
-	GUI/Components/SYSearchHistoryView.m \
-	GUI/Components/SYDragButton.m \
-	GUI/Components/SYToast.m \
-	GUI/Support/SYHotkey.m \
-	GUI/Support/SYInput.m \
-	GUI/Support/SYScanHelper.cpp \
-	GUI/Handlers/SYSearchHandler.mm \
-	GUI/Handlers/SYPatchHandler.mm \
-	GUI/Handlers/SYFreezeHandler.mm \
-	GUI/Handlers/SYWatchHandler.mm \
-	GUI/Handlers/SYPointerHandler.mm \
-	GUI/Handlers/SYDumpHandler.mm \
-	GUI/Handlers/SYThreadHandler.mm \
-	GUI/Handlers/SYModuleHandler.mm
+# Discovered rather than listed: the syntax check finds sources by itself, so a
+# file missing from a list here would pass every local check and only fail to
+# link in the Theos build.
+Shirayuki_FILES = Tweak/Tweak.xm $(sort \
+	$(wildcard ShirayukiMemory/*/*.cpp) \
+	$(wildcard GUI/*/*.cpp GUI/*/*.m GUI/*/*.mm))
 
+# Core headers are included by folder ("Scan/Scanner.hpp"), GUI headers by name.
 Shirayuki_CFLAGS = -fobjc-arc \
 	-I$(THEOS_PROJECT_DIR)/ShirayukiMemory \
-	-I$(THEOS_PROJECT_DIR)/GUI/Appearance \
-	-I$(THEOS_PROJECT_DIR)/GUI/Controllers \
-	-I$(THEOS_PROJECT_DIR)/GUI/Components \
-	-I$(THEOS_PROJECT_DIR)/GUI/Support \
-	-I$(THEOS_PROJECT_DIR)/GUI/Handlers
+	$(addprefix -I$(THEOS_PROJECT_DIR)/,$(sort $(wildcard GUI/*)))
 # GNU extensions are required, not optional: plain -std=c++17 removes `typeof`,
 # which ARC's __weak/__strong self idiom depends on in ObjC++.
 Shirayuki_CCFLAGS = -std=gnu++17

@@ -1,4 +1,4 @@
-#import "Memory.hpp"
+#import "Access/Memory.hpp"
 #import "SYFreezeHandler.h"
 #import "SYInput.h"
 #import "SYPatchHandler.h"
@@ -8,8 +8,15 @@
 #import "SYValueTypeUtil.h"
 #import "SYWatchHandler.h"
 #import "ShirayukiViewController+Private.h"
+#import "UIAlertController+SYActions.h"
 
 using namespace Shirayuki;
+
+static UIAlertController *actionSheet(NSString *title) {
+    return [UIAlertController alertControllerWithTitle:title
+                                               message:nil
+                                        preferredStyle:UIAlertControllerStyleActionSheet];
+}
 
 @implementation ShirayukiViewController (Actions)
 
@@ -20,79 +27,73 @@ using namespace Shirayuki;
 }
 
 - (void)actionLongPressed:(UILongPressGestureRecognizer *)gesture {
-    id<SYTabHandler> handler = [self currentHandler];
-    if (gesture.state != UIGestureRecognizerStateBegan ||
-        ([handler respondsToSelector:@selector(isBusy)] && [handler isBusy]))
+    if (gesture.state != UIGestureRecognizerStateBegan || [self currentHandlerIsBusy])
         return;
+    if ([self currentHandler] == self.searchHandler && self.searchHandler.hasResults)
+        [self showSearchActions];
+    else if ([self currentHandler] == self.patchHandler)
+        [self showPatchActions];
+}
 
-    // On search tab: offer export + batch modify
-    if ([self currentHandler] == self.searchHandler && self.searchHandler.hasResults) {
-        UIAlertController *sheet =
-            [UIAlertController alertControllerWithTitle:@"Search Actions"
-                                                message:nil
-                                         preferredStyle:UIAlertControllerStyleActionSheet];
-
-        [sheet addAction:[UIAlertAction
-                             actionWithTitle:@"Export to JSON"
-                                       style:UIAlertActionStyleDefault
-                                     handler:^(UIAlertAction *a) {
-                                         NSString *path = [self.searchHandler exportResultsAsJSON];
-                                         if (path) {
-                                             NSString *fn = [path lastPathComponent];
-                                             [SYToast
-                                                 show:[NSString stringWithFormat:@"Saved: %@", fn]
-                                                 type:SYToastSuccess];
-                                         } else {
-                                             [SYToast show:@"Export failed" type:SYToastError];
-                                         }
-                                     }]];
-
-        if ([self.searchHandler isNumericType]) {
-            [sheet addAction:[UIAlertAction actionWithTitle:@"Batch Modify"
-                                                      style:UIAlertActionStyleDefault
-                                                    handler:^(UIAlertAction *a) {
-                                                        [self showBatchModifyAlert];
-                                                    }]];
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:@"New Search"
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *a) {
-                                                    [self.searchHandler resetSearch];
-                                                }]];
-
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                                  style:UIAlertActionStyleCancel
-                                                handler:nil]];
-        [self presentActionSheet:sheet sourceView:self.actionButton];
-        return;
+- (void)showSearchActions {
+    UIAlertController *sheet = actionSheet(@"Search Actions");
+    [sheet sy_addAction:@"Export to JSON"
+                handler:^{
+                    [self exportSearchResults];
+                }];
+    if ([self.searchHandler isNumericType]) {
+        [sheet sy_addAction:@"Batch Modify"
+                    handler:^{
+                        [self showBatchModifyAlert];
+                    }];
     }
+    [sheet sy_addAction:@"New Search"
+                handler:^{
+                    [self.searchHandler resetSearch];
+                }];
+    [sheet sy_addDismissAction:@"Cancel"];
+    [self presentActionSheet:sheet sourceView:self.actionButton];
+}
 
-    // On patch tab: offer undo/redo
-    if ([self currentHandler] == self.patchHandler) {
-        UIAlertController *sheet =
-            [UIAlertController alertControllerWithTitle:@"Patch Actions"
-                                                message:nil
-                                         preferredStyle:UIAlertControllerStyleActionSheet];
+- (void)exportSearchResults {
+    NSString *path = [self.searchHandler exportResultsAsJSON];
+    if (path)
+        [SYToast show:[NSString stringWithFormat:@"Saved: %@", path.lastPathComponent]
+                 type:SYToastSuccess];
+    else
+        [SYToast show:@"Export failed" type:SYToastError];
+}
 
-        if ([self.patchHandler canUndo]) {
-            [sheet addAction:[UIAlertAction actionWithTitle:@"Undo"
-                                                      style:UIAlertActionStyleDefault
-                                                    handler:^(UIAlertAction *a) {
-                                                        [self.patchHandler undo];
-                                                    }]];
-        }
-        if ([self.patchHandler canRedo]) {
-            [sheet addAction:[UIAlertAction actionWithTitle:@"Redo"
-                                                      style:UIAlertActionStyleDefault
-                                                    handler:^(UIAlertAction *a) {
-                                                        [self.patchHandler redo];
-                                                    }]];
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                                  style:UIAlertActionStyleCancel
-                                                handler:nil]];
-        [self presentActionSheet:sheet sourceView:self.actionButton];
+- (void)showPatchActions {
+    UIAlertController *sheet = actionSheet(@"Patch Actions");
+    if ([self.patchHandler canUndo]) {
+        [sheet sy_addAction:@"Undo"
+                    handler:^{
+                        [self.patchHandler undo];
+                    }];
     }
+    if ([self.patchHandler canRedo]) {
+        [sheet sy_addAction:@"Redo"
+                    handler:^{
+                        [self.patchHandler redo];
+                    }];
+    }
+    [sheet sy_addDismissAction:@"Cancel"];
+    [self presentActionSheet:sheet sourceView:self.actionButton];
+}
+
+- (void)showFreezeOptionsForRow:(NSInteger)row sourceView:(UIView *)source {
+    UIAlertController *sheet = actionSheet(@"Freeze Options");
+    [sheet sy_addAction:@"Toggle Auto-Increment"
+                handler:^{
+                    [self.freezeHandler toggleAutoIncrementForRow:row];
+                }];
+    [sheet sy_addAction:@"Copy Address"
+                handler:^{
+                    [self.freezeHandler didLongPressRow:row];
+                }];
+    [sheet sy_addDismissAction:@"Cancel"];
+    [self presentActionSheet:sheet sourceView:source];
 }
 
 - (void)showBatchModifyAlert {
@@ -105,28 +106,25 @@ using namespace Shirayuki;
         tf.keyboardType = UIKeyboardTypeASCIICapable;
         tf.font = [SYTheme monoMedium];
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Apply"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
-                                                NSString *val = alert.textFields.firstObject.text;
-                                                if (val.length)
-                                                    [self.searchHandler batchModify:val];
-                                            }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
+    [alert sy_addAction:@"Apply"
+                handler:^{
+                    NSString *value = alert.textFields.firstObject.text;
+                    if (value.length)
+                        [self.searchHandler batchModify:value];
+                }];
+    [alert sy_addDismissAction:@"Cancel"];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)showModifyAlertForAddress:(uintptr_t)addr type:(NSString *)type {
-    const size_t valSize = Shirayuki::valueTypeSize(SYValueTypeUtil::fromString(type));
+    const size_t valSize = valueTypeSize(SYValueTypeUtil::fromString(type));
 
     // Read first and bail out if it fails. Formatting a zero-filled buffer would
     // prefill the edit field with "0", and accepting that prefill writes a real
     // zero into memory — a failed read turning into actual corruption. The
     // per-type if/else this replaces also treated int16 and every unsigned type
     // as int32.
-    uint8_t buf[Shirayuki::kMaxValueSize] = {};
+    uint8_t buf[kMaxValueSize] = {};
     if (Memory::read(addr, buf, valSize) != Status::Success) {
         [SYToast show:[NSString stringWithFormat:@"Cannot read %@", SYFormatAddress(addr)]
                  type:SYToastError];
@@ -153,54 +151,40 @@ using namespace Shirayuki;
         tf.clearButtonMode = UITextFieldViewModeAlways;
     }];
 
-    [alert
-        addAction:[UIAlertAction
-                      actionWithTitle:@"Write"
-                                style:UIAlertActionStyleDefault
-                              handler:^(UIAlertAction *a) {
-                                  NSString *val = alert.textFields.firstObject.text;
-                                  uint8_t out[Shirayuki::kMaxValueSize] = {};
-                                  const size_t n = SYValueTypeUtil::parseValue(val, type, out);
-                                  if (n == 0) {
-                                      [SYToast
-                                          show:[NSString stringWithFormat:@"Invalid %@ value", type]
-                                          type:SYToastError];
-                                      return;
-                                  }
-                                  if (Memory::write(addr, out, n) != Status::Success) {
-                                      [SYToast show:@"Write failed" type:SYToastError];
-                                      return;
-                                  }
-                                  [SYToast show:@"Written" type:SYToastSuccess];
-                                  [self reloadTable];
-                              }]];
-
-    [alert addAction:[UIAlertAction actionWithTitle:@"Freeze"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
-                                                NSString *val = alert.textFields.firstObject.text;
-                                                NSString *cmd = [NSString
-                                                    stringWithFormat:@"%@ %@ %@",
-                                                                     SYFormatAddress(addr), val,
-                                                                     type];
-                                                [self.freezeHandler performAction:cmd];
-                                            }]];
-
-    [alert addAction:[UIAlertAction
-                         actionWithTitle:@"Watch"
-                                   style:UIAlertActionStyleDefault
-                                 handler:^(UIAlertAction *a) {
-                                     [self.watchHandler
-                                         performAction:[NSString
-                                                           stringWithFormat:@"%@ %@",
-                                                                            SYFormatAddress(addr),
-                                                                            type]];
-                                 }]];
-
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
+    [alert sy_addAction:@"Write"
+                handler:^{
+                    [self writeValue:alert.textFields.firstObject.text toAddress:addr type:type];
+                }];
+    [alert sy_addAction:@"Freeze"
+                handler:^{
+                    NSString *value = alert.textFields.firstObject.text;
+                    [self.freezeHandler
+                        performAction:[NSString stringWithFormat:@"%@ %@ %@", SYFormatAddress(addr),
+                                                                 value, type]];
+                }];
+    [alert sy_addAction:@"Watch"
+                handler:^{
+                    [self.watchHandler
+                        performAction:[NSString
+                                          stringWithFormat:@"%@ %@", SYFormatAddress(addr), type]];
+                }];
+    [alert sy_addDismissAction:@"Cancel"];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)writeValue:(NSString *)value toAddress:(uintptr_t)addr type:(NSString *)type {
+    uint8_t bytes[kMaxValueSize] = {};
+    const size_t size = SYValueTypeUtil::parseValue(value, type, bytes);
+    if (!size) {
+        [SYToast show:[NSString stringWithFormat:@"Invalid %@ value", type] type:SYToastError];
+        return;
+    }
+    if (Memory::write(addr, bytes, size) != Status::Success) {
+        [SYToast show:@"Write failed" type:SYToastError];
+        return;
+    }
+    [SYToast show:@"Written" type:SYToastSuccess];
+    [self reloadTable];
 }
 
 @end

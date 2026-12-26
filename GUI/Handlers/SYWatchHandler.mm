@@ -1,12 +1,15 @@
 #import "SYWatchHandler.h"
 
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "SYValueTypeUtil.h"
 #import "ShirayukiConfig.hpp"
 #import "ShirayukiViewController.h"
-#import "Watchpoint.hpp"
+#import "Workers/Watchpoint.hpp"
+#import <optional>
 
 using namespace Shirayuki;
 
@@ -65,17 +68,13 @@ static const NSTimeInterval kRefreshInterval = 0.5;
 }
 
 - (void)performAction:(NSString *)input {
-    NSArray *parts = [input componentsSeparatedByString:@" "];
-    unsigned long long addr = strtoull([parts[0] UTF8String], NULL, 16);
-    if (!addr) {
-        [SYToast show:@"Invalid address" type:SYToastError];
+    SYCommand *command = [SYCommand parse:input minArgs:0];
+    if (!command.ok) {
+        [SYToast show:command.error type:SYToastError];
         return;
     }
 
-    // Same dictionary removal as the freeze tab. Note the two copies had drifted:
-    // this one listed "i8" and the freeze one did not, and their fallbacks
-    // differed, so the same input could mean different things on the two tabs.
-    NSString *typeTag = parts.count > 1 ? parts[1] : @"i32";
+    NSString *typeTag = [command argAt:0 or:@"i32"];
     ValueType type = ValueType::Int32;
     if (!SYValueTypeUtil::tryFromString(typeTag, type)) {
         [SYToast show:[NSString stringWithFormat:@"Unknown type: %@", typeTag] type:SYToastError];
@@ -83,7 +82,7 @@ static const NSTimeInterval kRefreshInterval = 0.5;
     }
 
     auto &wm = WatchManager::shared();
-    wm.add((uintptr_t)addr, type, "");
+    wm.add(command.address, type, "");
     if (!wm.isRunning())
         wm.start(kWatchIntervalMs);
 
@@ -101,62 +100,51 @@ static const NSTimeInterval kRefreshInterval = 0.5;
     return WatchManager::shared().count();
 }
 
+- (std::optional<WatchEntry>)entryForRow:(NSInteger)row {
+    auto entries = WatchManager::shared().entries();
+    if (row < 0 || row >= (NSInteger)entries.size())
+        return std::nullopt;
+    return entries[row];
+}
+
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
-
-    auto entries = WatchManager::shared().entries();
-    if (row >= (NSInteger)entries.size())
+    auto entry = [self entryForRow:row];
+    if (!entry)
         return cell;
 
-    auto &entry = entries[row];
-    NSString *valueStr = @(WatchManager::formatValue(entry).c_str());
-    NSString *addrStr = [NSString stringWithFormat:@"0x%lX", entry.address];
-
-    UIColor *iconColor = entry.hasChanged ? [SYTheme warning] : [SYTheme success];
-    NSString *badge = [NSString stringWithFormat:@"%llu", entry.changeCount];
-
-    // Show diff line if value has changed: "prev → current [type]"
-    NSString *detail;
-    if (entry.hasChanged && !entry.previousValue.empty()) {
-        // Format previous value using same formatting path
-        WatchEntry prevCopy = entry;
-        prevCopy.currentValue = entry.previousValue;
-        NSString *prevStr = @(WatchManager::formatValue(prevCopy).c_str());
-        detail = [NSString stringWithFormat:@"%@ → %@ [%s]", prevStr, valueStr,
-                                            valueTypeLabel(entry.type).c_str()];
-    } else {
-        detail =
-            [NSString stringWithFormat:@"= %@ [%s]", valueStr, valueTypeLabel(entry.type).c_str()];
+    // After a change, show it as "previous → current [type]".
+    NSString *value = @(WatchManager::formatValue(*entry).c_str());
+    NSString *change = [@"= " stringByAppendingString:value];
+    if (entry->hasChanged) {
+        const auto previous = ValueFormat::format(entry->previousValue.data(), entry->type);
+        change = [NSString stringWithFormat:@"%s → %@", previous.c_str(), value];
     }
 
-    [cell configureWithIcon:[SYTheme icon:entry.hasChanged ? @"bolt.fill" : @"eye.fill"
+    [cell configureWithIcon:[SYTheme icon:entry->hasChanged ? @"bolt.fill" : @"eye.fill"
                                      size:14
-                                    color:iconColor]
-                      title:addrStr
-                     detail:detail
-                      badge:entry.changeCount > 0 ? badge : nil
+                                    color:entry->hasChanged ? [SYTheme warning] : [SYTheme success]]
+                      title:SYFormatAddress(entry->address)
+                     detail:[NSString stringWithFormat:@"%@ [%@]", change,
+                                                       SYValueTypeUtil::shortLabel(entry->type)]
+                      badge:entry->changeCount > 0
+                                ? [NSString stringWithFormat:@"%llu", entry->changeCount]
+                                : nil
                  badgeColor:[SYTheme accentDim]];
     return cell;
 }
 
 - (void)didSelectRow:(NSInteger)row {
-    auto entries = WatchManager::shared().entries();
-    if (row >= (NSInteger)entries.size())
-        return;
-
-    uintptr_t addr = entries[row].address;
-    [UIPasteboard generalPasteboard].string = [NSString stringWithFormat:@"0x%lX", addr];
-    [SYToast show:@"Address copied" type:SYToastInfo];
+    if (auto entry = [self entryForRow:row])
+        SYCopy(SYFormatAddress(entry->address), @"Address copied");
 }
 
 - (BOOL)canDeleteRow:(NSInteger)row {
     return YES;
 }
 - (void)deleteRow:(NSInteger)row {
-    auto entries = WatchManager::shared().entries();
-    if (row < (NSInteger)entries.size()) {
-        WatchManager::shared().remove(entries[row].id);
-    }
+    if (auto entry = [self entryForRow:row])
+        WatchManager::shared().remove(entry->id);
 }
 
 @end

@@ -28,9 +28,6 @@ static constexpr size_t kMaxRegionSize = 100 * kMBytes;
 // concurrent free()/munmap() in the host app from faulting the whole process.
 static constexpr size_t kScanChunkSize = 1 * kMBytes;
 
-// Retained name for the pointer scanner, which uses the same chunk size.
-static constexpr size_t kPointerScanChunkSize = kScanChunkSize;
-
 // Maximum raw pointer-to results per findPointersTo call
 static constexpr size_t kPointerScanMaxRawResults = 10000;
 
@@ -39,15 +36,10 @@ static constexpr size_t kPointerScanMaxRawResults = 10000;
 // including __TEXT+__DATA+__LINKEDIT). Kept as 256 MB to give headroom for
 // unusually large binaries without letting the pointer scan wander into
 // unrelated adjacent regions.
-static constexpr uintptr_t kPointerScanModuleMaxSize = 256 * kMBytes;
+static constexpr uintptr_t kModuleMaxSize = 256 * kMBytes;
 
-// Same heuristic, used by image-relative pattern scans.
-static constexpr uintptr_t kModuleMaxSize = kPointerScanModuleMaxSize;
-
-// Lowest address treated as belonging to a thread stack. Note this is a poor
-// discriminator on arm64, where the entire user address space sits above 4 GB —
-// RegionInfo::isStack() uses the kernel allocator tag instead.
-static constexpr uintptr_t kStackRegionMinAddress = 0x100000000ULL;
+// Deepest pointer chain a user may ask for. Each level rescans all memory.
+static constexpr unsigned kPointerScanMaxDepth = 16;
 
 // Upper bound on a single Hex::dump request, so a bad length cannot turn into an
 // unbounded allocation.
@@ -55,6 +47,14 @@ static constexpr size_t kMaxHexDumpLength = 64 * 1024;
 
 // Bytes per line in hex dumps.
 static constexpr size_t kHexDumpBytesPerLine = 16;
+
+// Dump tab: default and largest byte count, and default instruction count.
+static constexpr size_t kDefaultDumpLength = 64;
+static constexpr size_t kMaxDumpLength = 4096;
+static constexpr size_t kDefaultDisasmCount = 16;
+
+// Queries remembered by the search tab.
+static constexpr size_t kMaxSearchHistory = 20;
 
 // Maximum compiled-regex cache entries before the cache is cleared. Every
 // keystroke in the search field compiles a new pattern.

@@ -1,12 +1,12 @@
 #pragma once
 
-#import "ValueFormat.hpp"
+#import "Values/ValueFormat.hpp"
 #import <Foundation/Foundation.h>
 
 /// Thin ObjC++ adapters over Shirayuki::ValueFormat.
 ///
 /// All type-dependent behaviour lives in the C++ descriptor table
-/// (ShirayukiMemory/ValueFormat.cpp). Nothing here may reimplement sizes, tag
+/// (ShirayukiMemory/Values/ValueFormat.cpp). Nothing here may reimplement sizes, tag
 /// lookups or per-type formatting — that duplication is what let the ObjC and
 /// C++ halves of the app disagree about what a type tag means.
 namespace SYValueTypeUtil {
@@ -34,11 +34,6 @@ inline NSString *shortLabel(Shirayuki::ValueType type) {
 /// ValueType → canonical, persistable tag ("int32").
 inline NSString *canonicalTag(Shirayuki::ValueType type) {
     return @(Shirayuki::ValueFormat::toTag(type).c_str());
-}
-
-/// Byte width of a type tag.
-inline size_t sizeOfTag(NSString *typeStr) {
-    return Shirayuki::valueTypeSize(fromString(typeStr));
 }
 
 /// Parse user input into bytes. Returns bytes written, 0 on failure; `buf` is

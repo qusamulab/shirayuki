@@ -1,14 +1,18 @@
 #import "SYModuleHandler.h"
-#import "Image.hpp"
+#import "Process/Image.hpp"
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "ShirayukiViewController.h"
+#import <vector>
 
 using namespace Shirayuki;
 
-@interface SYModuleHandler ()
-@property (nonatomic, strong) NSMutableArray<NSDictionary *> *rows;
+@interface SYModuleHandler () {
+    std::vector<ImageInfo> _images;
+}
 @property (nonatomic, copy) NSString *filter;
 @end
 
@@ -17,7 +21,6 @@ using namespace Shirayuki;
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _rows = [NSMutableArray new];
         [self refresh];
     }
     return self;
@@ -45,55 +48,43 @@ using namespace Shirayuki;
 }
 
 - (void)refresh {
-    auto images = Image::listAll();
-    [_rows removeAllObjects];
-
-    for (auto &img : images) {
-        NSString *name = @(img.name.c_str());
-        if (_filter.length &&
-            [name rangeOfString:_filter options:NSCaseInsensitiveSearch].location == NSNotFound)
+    _images.clear();
+    for (auto &image : Image::listAll()) {
+        if (_filter.length && [@(image.name.c_str()) rangeOfString:_filter
+                                                           options:NSCaseInsensitiveSearch]
+                                      .location == NSNotFound)
             continue;
-
-        [_rows addObject:@{@"name" : name, @"base" : @(img.base), @"slide" : @(img.slide)}];
+        _images.push_back(std::move(image));
     }
-    [SYToast show:[NSString stringWithFormat:@"%lu modules", (unsigned long)_rows.count]
-             type:SYToastInfo];
+    [SYToast show:[NSString stringWithFormat:@"%zu modules", _images.size()] type:SYToastInfo];
     [self.viewController reloadTable];
 }
 
 - (NSInteger)numberOfRows {
-    return _rows.count;
+    return _images.size();
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
-    NSDictionary *e = _rows[row];
-    NSString *full = e[@"name"];
-    NSString *shortName = [full lastPathComponent];
-    NSString *detail =
-        [NSString stringWithFormat:@"base=0x%llX  slide=0x%llX", [e[@"base"] unsignedLongLongValue],
-                                   [e[@"slide"] unsignedLongLongValue]];
-
+    const ImageInfo &image = _images[row];
     [cell configureWithIcon:[SYTheme icon:@"square.stack.3d.up.fill" size:14 color:[SYTheme accent]]
-                      title:shortName
-                     detail:detail
+                      title:@(image.name.c_str()).lastPathComponent
+                     detail:[NSString stringWithFormat:@"base=%@  slide=%@",
+                                                       SYFormatAddress(image.base),
+                                                       SYFormatAddress(image.slide)]
                       badge:nil
                  badgeColor:nil];
     return cell;
 }
 
 - (void)didSelectRow:(NSInteger)row {
-    NSDictionary *e = _rows[row];
-    NSString *base = [NSString stringWithFormat:@"0x%llX", [e[@"base"] unsignedLongLongValue]];
-    [UIPasteboard generalPasteboard].string = base;
-    [SYToast show:[NSString stringWithFormat:@"Base %@", base] type:SYToastInfo];
+    NSString *base = SYFormatAddress(_images[row].base);
+    SYCopy(base, [NSString stringWithFormat:@"Base %@", base]);
 }
 
 - (void)didLongPressRow:(NSInteger)row {
     // Long-press copies full path — useful when driving Scanner::findPatternInImage.
-    NSDictionary *e = _rows[row];
-    [UIPasteboard generalPasteboard].string = e[@"name"];
-    [SYToast show:@"Path copied" type:SYToastInfo];
+    SYCopy(@(_images[row].name.c_str()), @"Path copied");
 }
 
 @end

@@ -1,20 +1,19 @@
 #import "SYTabHandler.h"
+#import "Values/ValueFormat.hpp"
 #import <UIKit/UIKit.h>
-
-@class ShirayukiViewController;
 
 @interface SYSearchHandler : NSObject <SYTabHandler>
 @property (nonatomic, weak) ShirayukiViewController *viewController;
-@property (nonatomic, strong) NSString *searchType; // "int32","float","hex","string"
+@property (nonatomic, strong) NSString *searchType; // a ValueFormat tag, "hex", "string" or "regex"
 @property (nonatomic, assign) BOOL hasResults;
 @property (nonatomic, assign) BOOL isNarrowing;
 
 - (NSString *)shortType;
 - (BOOL)isNumericType;
-- (void)cycleType;
 - (NSArray<NSString *> *)availableTypes;
 - (void)selectType:(NSString *)type;
-- (void)narrow:(NSString *)mode; // "changed","unchanged","increased","decreased","exact"
+/// Filter by change since the last scan. For a target value, use narrowExact:.
+- (void)narrow:(Shirayuki::CompareMode)mode;
 - (void)narrowExact:(NSString *)input;
 - (void)batchModify:(NSString *)value;
 - (void)resetSearch;

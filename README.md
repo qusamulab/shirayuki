@@ -69,7 +69,7 @@ Requires [Theos](https://theos.dev).
 Theos is **not** needed for these — any machine with Xcode will do:
 
 ```bash
-make test           # run the C++ core suite natively (6 suites, 592 checks)
+make test           # run the C++ core suite natively (7 suites, 682 checks)
 make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make check          # fmt-check + test + syntax-check
 make ui-test        # standalone UIKit checks on a booted iOS Simulator

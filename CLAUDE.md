@@ -8,13 +8,19 @@ Jailbroken iOS memory toolkit implemented as a Theos tweak (`.dylib` injected vi
 
 ```
 ShirayukiMemory/   — pure C++ library (no ObjC, no UIKit)
+  Values/          — value types, parsing and formatting, byte helpers
+  Access/          — reading, writing, patching and snapshotting memory; hex
+  Process/         — images, threads, disassembly, speedhack
+  Scan/            — value, pattern, group and pointer scans
+  Workers/         — polling thread, freeze and watch managers
+  Session/         — JSON and session files
 GUI/Handlers/      — ObjC++ tab handlers (mix of ObjC + C++)
 GUI/Controllers/   — panel lifecycle, routing, layout and action categories
 GUI/Components/    — reusable UIKit views and presenters
 GUI/Appearance/    — panel preferences, colors, typography and symbols
 GUI/Support/       — input parsing, dispatch and C++ scan bridge
 Tweak/Tweak.xm     — Logos entry point
-tests/             — host-native C++ test suite (see Verification)
+tests/core/        — host-native C++ test suite (see Verification)
 tests/ui/          — standalone UIKit component tests
 scripts/           — checks that run without Theos
 ```
@@ -23,13 +29,17 @@ scripts/           — checks that run without Theos
 possible, and the rule has been broken before: session persistence used to live in
 a `Session.mm` that pulled in `NSJSONSerialization`.
 
+Include core headers by folder (`"Scan/Scanner.hpp"`); `ShirayukiMemory/` is the
+only core include path. Folders must not depend on each other in a cycle: `Values`
+depends on none of them, `Access` on `Values`, and `Session` sits on top.
+
 ## Verification
 
 Theos is **not** needed for any of this, so it works on any machine with Xcode.
 Run it before committing.
 
 ```bash
-make test           # build + run the C++ core suite natively (6 suites, 592 checks)
+make test           # build + run the C++ core suite natively (7 suites, 682 checks)
 make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make check          # fmt-check + test + syntax-check
 make ui-test        # shared components on a booted iOS Simulator
@@ -97,22 +107,25 @@ flag above. Do not reintroduce workarounds for either.
 |---|---|
 | `ShirayukiMemory/ShirayukiMemory.hpp` | Compatibility umbrella; internal code includes the feature headers it uses |
 | `ShirayukiMemory/ShirayukiConfig.hpp` | All tunables and limits. New magic numbers belong here |
-| `ShirayukiMemory/Memory.cpp` | Mach VM read/write, region enumeration, region filters |
-| `ShirayukiMemory/Scanner.cpp` | Value / pattern / string / regex / fuzzy scans, result narrowing. Reads chunked copies via `Memory::read` — never dereference target memory directly |
-| `ShirayukiMemory/ValueFormat.cpp` | Type metadata, tag vocabulary, parse, format, `compareTypedBytes`. Add a type here, not in a new switch |
-| `ShirayukiMemory/Image.cpp` | Image base / slide lookup, symbol resolution |
-| `ShirayukiMemory/Patch.cpp`, `Hex.cpp`, `Disasm.cpp` | Byte patching, hex conversion/dump, ARM64 disassembly |
-| `ShirayukiMemory/Freeze.cpp` | FreezeManager: periodic writer, auto-increment, conditional triggers |
-| `ShirayukiMemory/Watchpoint.cpp` | WatchManager: polling monitor, change detection, conditional triggers |
-| `ShirayukiMemory/PointerScan.cpp` | Recursive pointer chain finder, chain validation |
-| `ShirayukiMemory/GroupScan.cpp` | Multi-field struct matching (anchor sweep + verify) |
-| `ShirayukiMemory/Snapshot.cpp` | Range capture and byte-level diff |
-| `ShirayukiMemory/ReadCache.cpp` | Per-thread TTL read cache for the poll loops |
-| `ShirayukiMemory/ThreadList.cpp`, `Speedhack.cpp` | Thread enumeration; speedhack (skeleton, needs on-device work) |
-| `ShirayukiMemory/Json.cpp` | Minimal JSON reader/writer, so the core needs no Foundation |
-| `ShirayukiMemory/Session.cpp` | Save/load for bookmarks, patches, freezes, chains. Addresses persist as hex strings and types as tags, so neither exceeding 2^53 nor reordering the enum corrupts a session |
+| `ShirayukiMemory/Access/Memory.cpp` | Mach VM read/write, chunked range reads (`forEachChunk`), region enumeration, region filters |
+| `ShirayukiMemory/Scan/Scanner.cpp` | Value / pattern / string / regex / fuzzy scans, result narrowing. Reads chunked copies via `Memory::forEachChunk` — never dereference target memory directly |
+| `ShirayukiMemory/Values/ValueFormat.cpp` | Type metadata, tag vocabulary, parse, format, `compareTypedBytes`, `matchesCompareMode`. Add a type here, not in a new switch |
+| `ShirayukiMemory/Process/Image.cpp` | Image base / slide lookup, symbol resolution |
+| `ShirayukiMemory/Access/Patch.cpp`, `Access/Hex.cpp`, `Process/Disasm.cpp` | Byte patching, hex conversion/dump, ARM64 disassembly |
+| `ShirayukiMemory/Workers/PollingWorker.cpp` | The thread behind both managers: start/stop, interval, interruptible wait |
+| `ShirayukiMemory/Workers/Freeze.cpp` | FreezeManager: periodic writer, auto-increment, conditional triggers |
+| `ShirayukiMemory/Workers/Watchpoint.cpp` | WatchManager: polling monitor, change detection, conditional triggers |
+| `ShirayukiMemory/Scan/PointerScan.cpp` | Recursive pointer chain finder, chain validation |
+| `ShirayukiMemory/Scan/GroupScan.cpp` | Multi-field struct matching (anchor sweep + verify) |
+| `ShirayukiMemory/Access/Snapshot.cpp` | Range capture and byte-level diff |
+| `ShirayukiMemory/Access/ReadCache.cpp` | Per-thread TTL read cache for the poll loops |
+| `ShirayukiMemory/Process/ThreadList.cpp`, `Speedhack.cpp` | Thread enumeration; speedhack (skeleton, needs on-device work) |
+| `ShirayukiMemory/Session/Json.cpp` | Minimal JSON reader/writer, so the core needs no Foundation |
+| `ShirayukiMemory/Session/Session.cpp` | Save/load for bookmarks, patches, freezes, chains. Addresses persist as hex strings and types as tags, so neither exceeding 2^53 nor reordering the enum corrupts a session |
 | `GUI/Handlers/SYTabHandler.h` | Protocol every tab implements |
 | `GUI/Support/SYInput.h/.m` | `SYFormatAddress` and `SYCommand` — the one address parser. Free functions are `extern "C"` so `.mm` callers link |
+| `GUI/Support/SYFeedback.h` | `SYCopy` (pasteboard + toast) and `SYHaptic` |
+| `GUI/Support/UIAlertController+SYActions.m` | Short form for adding alert and action sheet buttons |
 | `GUI/Support/SYValueTypeUtil.h` | ObjC++ adapters over `ValueFormat`. Must not reimplement sizes or tag lookups |
 | `GUI/Support/SYScanHelper.cpp` | Scan/narrow entry points for the search tab |
 | `GUI/Support/SYDispatchUtil.h` | `SYAsync` — the background → main-queue sandwich |
@@ -126,6 +139,7 @@ flag above. Do not reintroduce workarounds for either.
 - **`ValueFormat::format` is plain and round-trippable; `formatDisplay` is annotated and display-only.** Use `format` for edit fields, session files and JSON export; `formatDisplay` for cell text. They are not interchangeable.
 - **Never compare typed values with `memcmp`.** Use `compareTypedBytes`. A bytewise compare is wrong on little-endian ARM64 for every multi-byte type and for all signed and float values — this bug has been introduced twice, in search narrowing and in conditional freeze.
 - **Check `Memory::read`/`write` status.** A failed read that returns a zeroed buffer is indistinguishable from a real 0, and displaying that 0 in an editable field turns a failed read into a real zero write. `readValue` returns `Status`; `tryReadValue` returns `std::optional`.
+- **Parse handler input with `SYCommand`** and print addresses with `SYFormatAddress`. A bare `strtoull` reads "0x1zzz" as 0x1.
 - **Check `ValueFormat::parse`'s return.** 0 means the input was rejected; writing the zeroed buffer anyway is how a typo becomes a wrong memory write.
 - **Bound anything sized from user input** before allocating (see `kMaxHexDumpLength`).
 
@@ -146,8 +160,8 @@ to one app, replace the bundle list:
 ## Adding a new tab
 
 1. Create `GUI/Handlers/SYFooHandler.h` and `.mm` implementing `SYTabHandler`
-2. Add to `Shirayuki_FILES` in `Makefile`; shared views belong in `GUI/Components/`, helpers in `GUI/Support/`
-3. Instantiate in `ShirayukiViewController.mm` `setupHandlers` alongside the others
+2. Shared views belong in `GUI/Components/`, helpers in `GUI/Support/`. The build finds sources one folder deep by itself, so there is no file list to update
+3. Add it to the `_handlers` array in `ShirayukiViewController.mm` `setupHandlers`, which also sets `viewController`
 
 ## Versioning & release
 

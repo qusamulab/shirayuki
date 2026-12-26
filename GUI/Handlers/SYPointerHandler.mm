@@ -1,27 +1,33 @@
 #import "SYPointerHandler.h"
-#import "PointerScan.hpp"
 #import "SYDispatchUtil.h"
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
+#import "Scan/PointerScan.hpp"
+#import "ShirayukiConfig.hpp"
 #import "ShirayukiViewController.h"
+#import <vector>
 
 using namespace Shirayuki;
 
-@interface SYPointerHandler ()
-@property (nonatomic, strong) NSMutableArray<NSDictionary *> *results;
+namespace {
+
+struct ChainRow {
+    PointerChain chain;
+    bool valid; // still resolved to the target right after the scan
+};
+
+} // namespace
+
+@interface SYPointerHandler () {
+    std::vector<ChainRow> _rows;
+}
 @property (nonatomic, assign) BOOL scanning;
 @end
 
 @implementation SYPointerHandler
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _results = [NSMutableArray new];
-    }
-    return self;
-}
 
 - (NSString *)tabTitle {
     return @"Ptr";
@@ -45,85 +51,73 @@ using namespace Shirayuki;
 
 - (NSString *)statusText {
     return _scanning ? @"Scanning pointers…"
-                     : [NSString stringWithFormat:@"%lu chains", (unsigned long)_results.count];
+                     : [NSString stringWithFormat:@"%lu chains", (unsigned long)_rows.size()];
 }
 
 - (void)performAction:(NSString *)input {
     if (_scanning)
         return;
-    NSArray *parts = [input componentsSeparatedByString:@" "];
-    unsigned long long addr = strtoull([parts[0] UTF8String], NULL, 16);
-    if (!addr) {
-        [SYToast show:@"Invalid address" type:SYToastError];
+    SYCommand *command = [SYCommand parse:input minArgs:0];
+    if (!command.ok) {
+        [SYToast show:command.error type:SYToastError];
         return;
     }
 
-    uint32_t depth = parts.count > 1 ? [parts[1] intValue] : 3;
-    int64_t maxOff = parts.count > 2 ? strtoull([parts[2] UTF8String], NULL, 16) : 0x1000;
+    PointerScanConfig config;
+    config.targetAddress = command.address;
+    config.maxDepth = (uint32_t)[command integerArgAt:0 fallback:3 min:1 max:kPointerScanMaxDepth];
+    config.maxResults = 50;
+    if (NSString *offsetArg = [command argAt:1]) {
+        uintptr_t offset = 0;
+        if (!SYParseAddress(offsetArg, &offset) || offset > INT64_MAX) {
+            [SYToast show:[NSString stringWithFormat:@"Invalid offset: %@", offsetArg]
+                     type:SYToastError];
+            return;
+        }
+        config.maxOffset = (int64_t)offset;
+    }
 
     _scanning = YES;
-    [_results removeAllObjects];
+    _rows.clear();
     [self.viewController reloadTable];
     [SYToast show:@"Scanning pointers..." type:SYToastInfo];
 
-    __block NSMutableArray *localResults = nil;
-    __block size_t chainCount = 0;
-
+    __block std::vector<ChainRow> rows;
     SYAsync(
         ^{
-            PointerScanConfig config;
-            config.targetAddress = (uintptr_t)addr;
-            config.maxDepth = depth;
-            config.maxOffset = maxOff;
-            config.maxResults = 50;
-
-            auto chains = PointerScanner::scan(config);
-
-            localResults = [NSMutableArray new];
-            for (auto &chain : chains) {
-                uintptr_t resolved = chain.resolve();
-                BOOL valid = (resolved == (uintptr_t)addr);
-                [localResults addObject:@{
-                    @"desc" : @(chain.toString().c_str()),
-                    @"valid" : @(valid),
-                    @"depth" : @(chain.offsets.size())
-                }];
+            for (auto &chain : PointerScanner::scan(config)) {
+                const bool valid = PointerScanner::validate(chain, config.targetAddress);
+                rows.push_back({std::move(chain), valid});
             }
-            chainCount = chains.size();
         },
         ^{
+            self->_rows = std::move(rows);
             self.scanning = NO;
-            [self.results setArray:localResults];
-            [SYToast show:[NSString stringWithFormat:@"%zu chains", chainCount]
+            [SYToast show:[NSString stringWithFormat:@"%zu chains", self->_rows.size()]
                      type:SYToastSuccess];
             [self.viewController reloadTable];
         });
 }
 
 - (NSInteger)numberOfRows {
-    return _results.count;
+    return _rows.size();
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
-    NSDictionary *entry = _results[row];
-    BOOL valid = [entry[@"valid"] boolValue];
-
-    [cell configureWithIcon:[SYTheme icon:@"arrow.triangle.branch"
-                                     size:14
-                                    color:valid ? [SYTheme success] : [SYTheme warning]]
-                      title:entry[@"desc"]
-                     detail:[NSString stringWithFormat:@"Depth %@", entry[@"depth"]]
-                      badge:valid ? @"OK" : @"??"
-                 badgeColor:valid ? [SYTheme success] : [SYTheme warning]];
+    const ChainRow &entry = _rows[row];
+    UIColor *color = entry.valid ? [SYTheme success] : [SYTheme warning];
+    [cell configureWithIcon:[SYTheme icon:@"arrow.triangle.branch" size:14 color:color]
+                      title:@(entry.chain.toString().c_str())
+                     detail:[NSString stringWithFormat:@"Depth %zu", entry.chain.offsets.size()]
+                      badge:entry.valid ? @"OK" : @"??"
+                 badgeColor:color];
     return cell;
 }
 
 - (void)didSelectRow:(NSInteger)row {
-    NSString *desc = _results[row][@"desc"];
-    [UIPasteboard generalPasteboard].string = desc;
-    [SYToast show:@"Chain copied" type:SYToastInfo];
+    SYCopy(@(_rows[row].chain.toString().c_str()), @"Chain copied");
 }
 
 - (void)didLongPressRow:(NSInteger)row {

@@ -6,7 +6,7 @@ Theos is only needed to build the tweak. Everything below runs on any machine wi
 Xcode:
 
 ```bash
-make test           # build + run the C++ core suite (6 suites, 592 checks)
+make test           # build + run the C++ core suite (7 suites, 682 checks)
 make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make fmt            # clang-format in place
 make fmt-check      # clang-format, failing on any diff
@@ -43,7 +43,7 @@ and the Mach VM APIs it uses — `vm_read_overwrite`, `vm_write`,
 macOS. The suite therefore performs **real** reads, writes, region walks, patches
 and scans against the test process's own memory. It is not a mock.
 
-`tests/CMakeLists.txt` globs `ShirayukiMemory/*.cpp` with `CONFIGURE_DEPENDS`, so a
+`tests/CMakeLists.txt` globs `ShirayukiMemory/*/*.cpp` with `CONFIGURE_DEPENDS`, so a
 new core file is picked up automatically. The pure C++ scan bridge in
 `GUI/Support/SYScanHelper.cpp` is also built into its own host test.
 
@@ -53,10 +53,11 @@ new core file is picked up automatically. The pure C++ scan bridge in
 | `test_memory` | read/write, unmapped-address handling, region enumeration and filters, region labels, patch apply/restore, hex conversion and dump bounds, image and symbol lookup |
 | `test_scanhelper` | all numeric scan types, raw-query snapshot widths, wildcard patterns, invalid numeric input, bounded GUI reads |
 | `test_scanner` | value/pattern/string/regex scans, stride and alignment, chunk-boundary matches, scanning an unmapped range, all narrowing modes |
-| `test_workers` | freeze holds a value, pause/resume/remove, conditional threshold ordering, watch change detection, prompt `stop()`, repeated start/stop, interval clamping |
+| `test_workers` | freeze holds a value, pause/resume/remove, conditional threshold ordering, auto-increment, watch change detection and triggers, prompt `stop()`, repeated start/stop, interval clamping |
+| `test_tools` | disassembly, fuzzy and group scans, pointer chains, snapshots, the read cache |
 | `test_session` | JSON scalars, malformed input rejection, escape round trips, unicode, large addresses, full session save/load, corrupt-file handling |
 
-There is no external test framework — `tests/syharness.hpp` is a few dozen lines of
+There is no external test framework — `tests/core/syharness.hpp` is a few dozen lines of
 `SY_CHECK` macros, so `cmake && ctest` works on a bare machine.
 
 ### Writing a test
@@ -81,7 +82,7 @@ static void run() {
 SY_MAIN("test_something")
 ```
 
-Drop it in `tests/` as `test_*.cpp`; CMake finds it. Each test has a 60-second
+Drop it in `tests/core/` as `test_*.cpp`; CMake finds it. Each test has a 60-second
 timeout so a runaway loop or an unbounded allocation fails instead of wedging CI —
 which has already happened once, when a test caught `Hex::dump` allocating a
 caller-supplied length and it grew to 10.9 GB.

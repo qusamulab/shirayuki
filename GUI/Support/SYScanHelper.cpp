@@ -1,6 +1,7 @@
 #include "SYScanHelper.hpp"
-#include "Memory.hpp"
-#include "Scanner.hpp"
+#include "Access/Memory.hpp"
+#include "Scan/Scanner.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -49,29 +50,21 @@ static uintptr_t *vectorToHeap(const std::vector<uintptr_t> &v, size_t *outCount
 uintptr_t *SYScanAll(const char *type, const char *input, size_t maxResults, size_t maxRegionSize,
                      size_t *outCount, size_t *outValSize) {
     *outCount = 0;
-    *outValSize = 4;
+    *outValSize = kDefaultValueSize;
 
     std::string t(type ? type : "int32");
     std::string v(input ? input : "");
 
-    std::vector<RegionInfo> regions = Memory::listRegionsFiltered(RegionFilter::ReadWrite);
     std::vector<uintptr_t> allHits;
-    allHits.reserve(256);
-
-    for (size_t i = 0; i < regions.size(); i++) {
+    for (const auto &region : Memory::listRegionsFiltered(RegionFilter::ReadWrite)) {
         if (allHits.size() >= maxResults)
             break;
-        if (regions[i].size > maxRegionSize)
+        if (region.size > maxRegionSize)
             continue;
 
-        size_t valSize = 4;
-        std::vector<uintptr_t> hits =
-            scanRegionCpp(regions[i].start, regions[i].size, t, v, valSize);
-        *outValSize = valSize;
-
-        for (size_t k = 0; k < hits.size() && allHits.size() < maxResults; k++) {
-            allHits.push_back(hits[k]);
-        }
+        const auto hits = scanRegionCpp(region.start, region.size, t, v, *outValSize);
+        const size_t kept = std::min(hits.size(), maxResults - allHits.size());
+        allHits.insert(allHits.end(), hits.begin(), hits.begin() + kept);
     }
 
     return vectorToHeap(allHits, outCount);
@@ -81,10 +74,7 @@ uintptr_t *SYScanRegion(uintptr_t start, size_t len, const char *type, const cha
                         size_t *outCount, size_t *outValSize) {
     std::string t(type ? type : "int32");
     std::string v(input ? input : "");
-    size_t valSize = 4;
-    std::vector<uintptr_t> hits = scanRegionCpp(start, len, t, v, valSize);
-    *outValSize = valSize;
-    return vectorToHeap(hits, outCount);
+    return vectorToHeap(scanRegionCpp(start, len, t, v, *outValSize), outCount);
 }
 
 void SYScanFreeResults(uintptr_t *results) {

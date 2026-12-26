@@ -1,46 +1,53 @@
 #import "SYPatchHandler.h"
-#import "Hex.hpp"
-#import "Memory.hpp"
-#import "Patch.hpp"
+#import "Access/Patch.hpp"
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "ShirayukiViewController.h"
+#import <algorithm>
+#import <memory>
+#import <vector>
 
 using namespace Shirayuki;
 
-@interface SYPatchHandler ()
-@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *patches;
-// Each undo item targets a stable patch id so row deletion/reordering cannot affect it.
-@property (nonatomic, strong) NSMutableArray<NSDictionary *> *undoStack;
-@property (nonatomic, strong) NSMutableArray<NSDictionary *> *redoStack;
-@property (nonatomic, assign) NSUInteger nextPatchId;
+namespace {
+
+// Shared with the undo and redo stacks, so a step keeps pointing at its patch
+// however the rows are deleted or reordered.
+using PatchRef = std::shared_ptr<Patch>;
+
+// One user action. Undo reverses it and redo repeats it.
+struct PatchStep {
+    enum Kind { Added, Enabled, Disabled };
+    Kind kind;
+    PatchRef patch;
+};
+
+BOOL isHexByte(NSString *text) {
+    NSCharacterSet *nonHex =
+        [NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEFabcdef"].invertedSet;
+    return text.length <= 2 && [text rangeOfCharacterFromSet:nonHex].location == NSNotFound;
+}
+
+BOOL setEnabled(Patch &patch, BOOL enabled) {
+    if (enabled ? patch.apply() : patch.restore())
+        return YES;
+    [SYToast show:@"Write failed" type:SYToastError];
+    return NO;
+}
+
+} // namespace
+
+@interface SYPatchHandler () {
+    std::vector<PatchRef> _patches;
+    std::vector<PatchStep> _undoStack;
+    std::vector<PatchStep> _redoStack;
+}
 @end
 
 @implementation SYPatchHandler
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _patches = [NSMutableArray new];
-        _undoStack = [NSMutableArray new];
-        _redoStack = [NSMutableArray new];
-        _nextPatchId = 1;
-    }
-    return self;
-}
-
-- (NSInteger)indexForPatchId:(NSNumber *)patchId {
-    for (NSUInteger i = 0; i < _patches.count; i++) {
-        if ([_patches[i][@"id"] isEqualToNumber:patchId])
-            return (NSInteger)i;
-    }
-    return -1;
-}
-
-- (NSArray<NSDictionary *> *)allPatches {
-    return [_patches copy];
-}
 
 - (NSString *)tabTitle {
     return @"Patch";
@@ -58,57 +65,49 @@ using namespace Shirayuki;
     return @"hammer.fill";
 }
 
+- (std::vector<Session::PatchRecord>)patchRecords {
+    std::vector<Session::PatchRecord> records;
+    records.reserve(_patches.size());
+    for (const auto &patch : _patches)
+        records.push_back({patch->address(), patch->patchHex(), patch->originalHex(),
+                           patch->label(), /*autoApply=*/false});
+    return records;
+}
+
+- (void)recordStep:(PatchStep)step {
+    _undoStack.push_back(std::move(step));
+    _redoStack.clear();
+}
+
 - (void)performAction:(NSString *)input {
-    NSArray *parts = [input componentsSeparatedByString:@" "];
-    if (parts.count < 2) {
+    SYCommand *command = [SYCommand parse:input minArgs:0];
+    if (!command.ok) {
+        [SYToast show:command.error type:SYToastError];
+        return;
+    }
+    NSArray<NSString *> *args = command.args;
+    if (!args.count) {
         [SYToast show:@"Format: 0xADDR HEX [label]" type:SYToastWarning];
         return;
     }
 
-    unsigned long long addr = strtoull([parts[0] UTF8String], NULL, 16);
-    if (!addr) {
-        [SYToast show:@"Invalid address" type:SYToastError];
-        return;
-    }
+    // The first argument is always hex, either "1F2003D5" or "1F". Single bytes
+    // may follow it; everything after those is the label.
+    NSUInteger hexCount = 1;
+    while (hexCount < args.count && isHexByte(args[hexCount]))
+        hexCount++;
+    NSString *hex =
+        [[args subarrayWithRange:NSMakeRange(0, hexCount)] componentsJoinedByString:@" "];
+    NSString *label = [[args subarrayWithRange:NSMakeRange(hexCount, args.count - hexCount)]
+        componentsJoinedByString:@" "];
 
-    NSMutableString *hexStr = [NSMutableString new];
-    NSString *label = @"";
-
-    for (NSUInteger i = 1; i < parts.count; i++) {
-        NSString *part = parts[i];
-        // Check if it looks like hex
-        if (part.length <= 2 &&
-            [[NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEFabcdef"]
-                isSupersetOfSet:[NSCharacterSet characterSetWithCharactersInString:part]]) {
-            if (hexStr.length)
-                [hexStr appendString:@" "];
-            [hexStr appendString:part];
-        } else if (!hexStr.length) {
-            if (hexStr.length)
-                [hexStr appendString:@" "];
-            [hexStr appendString:part];
-        } else {
-            // Rest is label
-            NSArray *remaining = [parts subarrayWithRange:NSMakeRange(i, parts.count - i)];
-            label = [remaining componentsJoinedByString:@" "];
-            break;
-        }
-    }
-
-    auto patch = Patch::createWithHex((uintptr_t)addr, [hexStr UTF8String]);
-    if (patch.isValid() && patch.apply()) {
-        NSMutableDictionary *entry = [@{
-            @"id" : @(_nextPatchId++),
-            @"address" : @(addr),
-            @"hex" : hexStr,
-            @"original" : @(patch.originalHex().c_str()),
-            @"label" : label,
-            @"applied" : @YES
-        } mutableCopy];
-        [_patches addObject:entry];
-        [_undoStack addObject:@{@"action" : @"remove", @"id" : entry[@"id"]}];
-        [_redoStack removeAllObjects];
-        [SYToast show:[NSString stringWithFormat:@"Patched 0x%llX", addr] type:SYToastSuccess];
+    auto patch = std::make_shared<Patch>(Patch::createWithHex(command.address, [hex UTF8String]));
+    if (patch->apply()) {
+        patch->setLabel([label UTF8String]);
+        _patches.push_back(patch);
+        [self recordStep:{PatchStep::Added, patch}];
+        [SYToast show:[NSString stringWithFormat:@"Patched %@", SYFormatAddress(command.address)]
+                 type:SYToastSuccess];
     } else {
         [SYToast show:@"Patch failed" type:SYToastError];
     }
@@ -116,64 +115,40 @@ using namespace Shirayuki;
 }
 
 - (void)restoreAll {
-    for (NSMutableDictionary *entry in _patches) {
-        if ([entry[@"applied"] boolValue]) {
-            uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-            auto bytes = Hex::toBytes([entry[@"original"] UTF8String]);
-            if (!bytes.empty()) {
-                Memory::write(addr, bytes.data(), bytes.size());
-            }
-            entry[@"applied"] = @NO;
-        }
-    }
-    [SYToast show:@"All patches restored" type:SYToastSuccess];
+    BOOL ok = YES;
+    for (const auto &patch : _patches)
+        ok = patch->restore() && ok;
+    [SYToast show:ok ? @"All patches restored" : @"Some patches could not be restored"
+             type:ok ? SYToastSuccess : SYToastError];
     [self.viewController reloadTable];
 }
 
 - (NSInteger)numberOfRows {
-    return _patches.count;
+    return _patches.size();
 }
 
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
-    NSDictionary *entry = _patches[row];
-    BOOL applied = [entry[@"applied"] boolValue];
-    NSString *lbl =
-        [entry[@"label"] length]
-            ? entry[@"label"]
-            : [NSString stringWithFormat:@"0x%llX", [entry[@"address"] unsignedLongLongValue]];
-
-    [cell
-        configureWithIcon:[SYTheme icon:@"wrench.fill"
-                                   size:14
-                                  color:applied ? [SYTheme success] : [SYTheme textMuted]]
-                    title:lbl
-                   detail:[NSString stringWithFormat:@"%@ → %@", entry[@"original"], entry[@"hex"]]
-                    badge:applied ? @"ON" : @"OFF"
-               badgeColor:applied ? [SYTheme success] : [SYTheme textMuted]];
+    const Patch &patch = *_patches[row];
+    UIColor *color = patch.isEnabled() ? [SYTheme success] : [SYTheme textMuted];
+    NSString *label = @(patch.label().c_str());
+    [cell configureWithIcon:[SYTheme icon:@"wrench.fill" size:14 color:color]
+                      title:label.length ? label : SYFormatAddress(patch.address())
+                     detail:[NSString stringWithFormat:@"%s → %s", patch.originalHex().c_str(),
+                                                       patch.patchHex().c_str()]
+                      badge:patch.isEnabled() ? @"ON" : @"OFF"
+                 badgeColor:color];
     return cell;
 }
 
 - (void)didSelectRow:(NSInteger)row {
-    NSMutableDictionary *entry = _patches[row];
-    BOOL applied = [entry[@"applied"] boolValue];
-    uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-
-    if (applied) {
-        auto bytes = Hex::toBytes([entry[@"original"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @NO;
-        [_undoStack addObject:@{@"action" : @"reapply", @"id" : entry[@"id"]}];
-        [_redoStack removeAllObjects];
-        [SYToast show:@"Restored" type:SYToastInfo];
-    } else {
-        auto bytes = Hex::toBytes([entry[@"hex"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @YES;
-        [_undoStack addObject:@{@"action" : @"restore", @"id" : entry[@"id"]}];
-        [_redoStack removeAllObjects];
-        [SYToast show:@"Re-applied" type:SYToastSuccess];
+    PatchRef patch = _patches[row];
+    const BOOL enable = !patch->isEnabled();
+    if (setEnabled(*patch, enable)) {
+        [self recordStep:{enable ? PatchStep::Enabled : PatchStep::Disabled, patch}];
+        [SYToast show:enable ? @"Re-applied" : @"Restored"
+                 type:enable ? SYToastSuccess : SYToastInfo];
     }
     [self.viewController reloadTable];
 }
@@ -181,110 +156,58 @@ using namespace Shirayuki;
 - (BOOL)canDeleteRow:(NSInteger)row {
     return YES;
 }
+
 - (void)deleteRow:(NSInteger)row {
-    // Restore before removing
-    NSMutableDictionary *entry = _patches[row];
-    if ([entry[@"applied"] boolValue]) {
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"original"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
+    PatchRef patch = _patches[row];
+    setEnabled(*patch, NO);
+    _patches.erase(_patches.begin() + row);
+
+    // Deleting is not undoable, so steps on this patch have nothing to act on.
+    for (auto *stack : {&_undoStack, &_redoStack}) {
+        stack->erase(std::remove_if(stack->begin(), stack->end(),
+                                    [&](const PatchStep &step) { return step.patch == patch; }),
+                     stack->end());
     }
-    [_patches removeObjectAtIndex:row];
 }
 
 - (void)didLongPressRow:(NSInteger)row {
-    uintptr_t addr = [_patches[row][@"address"] unsignedLongLongValue];
-    [UIPasteboard generalPasteboard].string =
-        [NSString stringWithFormat:@"0x%lX", (unsigned long)addr];
-    [SYToast show:@"Address copied" type:SYToastInfo];
+    SYCopy(SYFormatAddress(_patches[row]->address()), @"Address copied");
 }
 
 - (BOOL)canUndo {
-    return _undoStack.count > 0;
+    return !_undoStack.empty();
 }
 - (BOOL)canRedo {
-    return _redoStack.count > 0;
+    return !_redoStack.empty();
 }
 
 - (void)undo {
-    if (!_undoStack.count)
+    if (_undoStack.empty())
         return;
-    NSDictionary *item = _undoStack.lastObject;
-    [_undoStack removeLastObject];
+    PatchStep step = _undoStack.back();
+    // On failure the step stays on the stack, so it can be tried again.
+    if (!setEnabled(*step.patch, step.kind == PatchStep::Disabled))
+        return;
 
-    NSString *action = item[@"action"];
-    NSNumber *patchId = item[@"id"];
-    NSInteger idx = [self indexForPatchId:patchId];
-
-    if ([action isEqualToString:@"remove"] && idx >= 0) {
-        // Undo an apply: restore original bytes and remove entry
-        NSMutableDictionary *entry = _patches[idx];
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"original"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        [_redoStack addObject:@{@"action" : @"readd", @"entry" : entry}];
-        [_patches removeObjectAtIndex:idx];
-    } else if ([action isEqualToString:@"restore"] && idx >= 0) {
-        // Undo a re-apply: restore original
-        NSMutableDictionary *entry = _patches[idx];
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"original"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @NO;
-        [_redoStack addObject:@{@"action" : @"reapply", @"id" : patchId}];
-    } else if ([action isEqualToString:@"reapply"] && idx >= 0) {
-        // Undo a restore: re-apply patch
-        NSMutableDictionary *entry = _patches[idx];
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"hex"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @YES;
-        [_redoStack addObject:@{@"action" : @"restore", @"id" : patchId}];
-    }
-
+    if (step.kind == PatchStep::Added)
+        _patches.erase(std::remove(_patches.begin(), _patches.end(), step.patch), _patches.end());
+    _undoStack.pop_back();
+    _redoStack.push_back(std::move(step));
     [SYToast show:@"Undone" type:SYToastInfo];
     [self.viewController reloadTable];
 }
 
 - (void)redo {
-    if (!_redoStack.count)
+    if (_redoStack.empty())
         return;
-    NSDictionary *item = _redoStack.lastObject;
-    [_redoStack removeLastObject];
+    PatchStep step = _redoStack.back();
+    if (!setEnabled(*step.patch, step.kind != PatchStep::Disabled))
+        return;
 
-    NSString *action = item[@"action"];
-
-    if ([action isEqualToString:@"readd"]) {
-        // Redo an apply: re-apply and re-append (order preserved by insertion sequence)
-        NSMutableDictionary *entry = [item[@"entry"] mutableCopy];
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"hex"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @YES;
-        [_patches addObject:entry];
-        [_undoStack addObject:@{@"action" : @"remove", @"id" : entry[@"id"]}];
-    } else if ([action isEqualToString:@"reapply"]) {
-        NSInteger idx = [self indexForPatchId:item[@"id"]];
-        if (idx < 0)
-            return;
-        NSMutableDictionary *entry = _patches[idx];
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"hex"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @YES;
-        [_undoStack addObject:@{@"action" : @"restore", @"id" : item[@"id"]}];
-    } else if ([action isEqualToString:@"restore"]) {
-        NSInteger idx = [self indexForPatchId:item[@"id"]];
-        if (idx < 0)
-            return;
-        NSMutableDictionary *entry = _patches[idx];
-        uintptr_t addr = [entry[@"address"] unsignedLongLongValue];
-        auto bytes = Hex::toBytes([entry[@"original"] UTF8String]);
-        Memory::write(addr, bytes.data(), bytes.size());
-        entry[@"applied"] = @NO;
-        [_undoStack addObject:@{@"action" : @"reapply", @"id" : item[@"id"]}];
-    }
-
+    if (step.kind == PatchStep::Added)
+        _patches.push_back(step.patch);
+    _redoStack.pop_back();
+    _undoStack.push_back(std::move(step));
     [SYToast show:@"Redone" type:SYToastSuccess];
     [self.viewController reloadTable];
 }

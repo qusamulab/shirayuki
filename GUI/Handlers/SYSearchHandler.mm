@@ -1,17 +1,46 @@
 #import "SYSearchHandler.h"
-#import "Hex.hpp"
-#import "Memory.hpp"
+#import "Access/Hex.hpp"
+#import "Access/Memory.hpp"
 #import "SYDispatchUtil.h"
+#import "SYFeedback.h"
+#import "SYInput.h"
 #import "SYResultCell.h"
 #import "SYScanHelper.hpp"
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "SYValueTypeUtil.h"
-#import "Scanner.hpp"
+#import "Scan/Scanner.hpp"
+#import "Session/Session.hpp"
 #import "ShirayukiConfig.hpp"
 #import "ShirayukiViewController.h"
 
 using namespace Shirayuki;
+
+namespace {
+
+// Search types that match raw bytes and so have no numeric value to compare.
+struct RawSearchType {
+    NSString *tag;
+    NSString *label;
+    NSString *placeholder;
+};
+
+const RawSearchType kRawSearchTypes[] = {
+    {@"hex", @"hex", @"FF 00 ?? 01"},
+    {@"string", @"str", @"Text to find"},
+    {@"regex", @"rex", @"Regular expression"},
+};
+
+// Null for the numeric types, which ValueFormat describes.
+const RawSearchType *rawSearchType(NSString *tag) {
+    for (const auto &type : kRawSearchTypes) {
+        if ([type.tag isEqualToString:tag])
+            return &type;
+    }
+    return nullptr;
+}
+
+} // namespace
 
 @interface SYSearchHandler () {
     std::vector<Scanner::Candidate> _candidates;
@@ -45,13 +74,8 @@ using namespace Shirayuki;
 - (NSString *)placeholder {
     if (_isNarrowing)
         return @"New value; empty = Changed";
-    if ([_searchType isEqualToString:@"hex"])
-        return @"FF 00 ?? 01";
-    if ([_searchType isEqualToString:@"string"])
-        return @"Text to find";
-    if ([_searchType isEqualToString:@"regex"])
-        return @"Regular expression";
-    return @"Value or ? for unknown";
+    const RawSearchType *raw = rawSearchType(_searchType);
+    return raw ? raw->placeholder : @"Value or ? for unknown";
 }
 - (NSString *)typeLabel {
     return [self shortType];
@@ -61,18 +85,24 @@ using namespace Shirayuki;
 }
 
 - (NSString *)shortType {
-    if ([_searchType isEqualToString:@"hex"])
-        return @"hex";
-    if ([_searchType isEqualToString:@"string"])
-        return @"str";
-    if ([_searchType isEqualToString:@"regex"])
-        return @"rex";
-    return SYValueTypeUtil::shortLabel(SYValueTypeUtil::fromString(_searchType));
+    const RawSearchType *raw = rawSearchType(_searchType);
+    return raw ? raw->label : SYValueTypeUtil::shortLabel([self valueType]);
+}
+
+- (BOOL)isNumericType {
+    return rawSearchType(_searchType) == nullptr;
+}
+
+// Meaningful only while isNumericType.
+- (ValueType)valueType {
+    return SYValueTypeUtil::fromString(_searchType);
 }
 
 - (NSArray<NSString *> *)availableTypes {
-    return
-        [SYValueTypeUtil::allTags() arrayByAddingObjectsFromArray:@[ @"hex", @"string", @"regex" ]];
+    NSMutableArray<NSString *> *types = [SYValueTypeUtil::allTags() mutableCopy];
+    for (const auto &raw : kRawSearchTypes)
+        [types addObject:raw.tag];
+    return types;
 }
 
 - (void)selectType:(NSString *)type {
@@ -81,12 +111,6 @@ using namespace Shirayuki;
         return;
     _searchType = [type copy];
     [self resetSearch];
-}
-
-- (void)cycleType {
-    NSArray *types = [self availableTypes];
-    NSUInteger index = [types indexOfObject:_searchType];
-    [self selectType:types[index == NSNotFound ? 0 : (index + 1) % types.count]];
 }
 
 - (BOOL)isBusy {
@@ -131,7 +155,7 @@ using namespace Shirayuki;
         return;
     if (_isNarrowing) {
         if (!input.length) {
-            [self narrow:@"changed"];
+            [self narrow:CompareMode::Changed];
         } else {
             [self narrowExact:input];
         }
@@ -147,16 +171,22 @@ using namespace Shirayuki;
     [self performSearch:input];
 }
 
-- (BOOL)isNumericType {
-    return ![_searchType isEqualToString:@"hex"] && ![_searchType isEqualToString:@"string"] &&
-           ![_searchType isEqualToString:@"regex"];
+// Parse a value of the current numeric type, telling the user when it is
+// malformed. Callers must stop on 0: carrying on with the zeroed buffer is how a
+// typo filters for, or writes, a real zero.
+- (size_t)parseValue:(NSString *)input into:(uint8_t[kMaxValueSize])buf {
+    const size_t size = SYValueTypeUtil::parseValue(input, _searchType, buf);
+    if (!size)
+        [SYToast show:[NSString stringWithFormat:@"Invalid %@ value", _searchType]
+                 type:SYToastError];
+    return size;
 }
 
 - (void)performUnknownScan {
     if (![self beginSearch])
         return;
 
-    ValueType vtype = SYValueTypeUtil::fromString(_searchType);
+    const ValueType vtype = [self valueType];
     __block std::vector<Scanner::Candidate> candidates;
     SYAsync(
         ^{
@@ -182,11 +212,8 @@ using namespace Shirayuki;
 - (void)performSearch:(NSString *)input {
     if ([self isNumericType]) {
         uint8_t bytes[kMaxValueSize] = {};
-        if (!ValueFormat::parse([input UTF8String], SYValueTypeUtil::fromString(_searchType),
-                                bytes)) {
-            [SYToast show:@"Invalid value for the selected type" type:SYToastError];
+        if (![self parseValue:input into:bytes])
             return;
-        }
     } else if (!input.length) {
         [SYToast show:@"Enter a valid search query" type:SYToastError];
         return;
@@ -196,7 +223,7 @@ using namespace Shirayuki;
 
     if (input.length && ![_history containsObject:input]) {
         [_history insertObject:input atIndex:0];
-        if (_history.count > 20)
+        if (_history.count > kMaxSearchHistory)
             [_history removeLastObject];
     }
 
@@ -227,51 +254,30 @@ using namespace Shirayuki;
         });
 }
 
-- (void)narrow:(NSString *)mode {
+- (void)narrow:(CompareMode)mode {
     [self narrowWithMode:mode target:nil toastPrefix:@"Narrowed to"];
 }
 
 - (void)narrowExact:(NSString *)input {
-    uint8_t targetBuf[kMaxValueSize] = {};
-    // Report a bad value instead of filtering for zero: the discarded return
-    // meant a typo silently narrowed the result set to addresses holding 0.
-    const size_t n = SYValueTypeUtil::parseValue(input, _searchType, targetBuf);
-    if (n == 0) {
-        [SYToast show:[NSString stringWithFormat:@"Invalid %@ value", _searchType]
-                 type:SYToastError];
-        return;
-    }
-    NSData *targetData = [NSData dataWithBytes:targetBuf length:n];
-    [self narrowWithMode:@"exact" target:targetData toastPrefix:@"Exact:"];
+    uint8_t target[kMaxValueSize] = {};
+    if (const size_t size = [self parseValue:input into:target])
+        [self narrowWithMode:CompareMode::Exact
+                      target:[NSData dataWithBytes:target length:size]
+                 toastPrefix:@"Exact:"];
 }
 
-// Unified narrow: `target` is nil for changed/unchanged/increased/decreased,
-// non-nil for the "exact match" variant. Result publishing is identical for both.
-- (void)narrowWithMode:(NSString *)mode
+// `target` is nil for the modes that compare against the previous scan.
+- (void)narrowWithMode:(CompareMode)mode
                 target:(NSData *)target
            toastPrefix:(NSString *)toastPrefix {
-    CompareMode compareMode;
-    if ([mode isEqualToString:@"exact"])
-        compareMode = CompareMode::Exact;
-    else if ([mode isEqualToString:@"changed"])
-        compareMode = CompareMode::Changed;
-    else if ([mode isEqualToString:@"unchanged"])
-        compareMode = CompareMode::Unchanged;
-    else if ([mode isEqualToString:@"increased"])
-        compareMode = CompareMode::Increased;
-    else if ([mode isEqualToString:@"decreased"])
-        compareMode = CompareMode::Decreased;
-    else
-        return;
     if (![self isNumericType] || !_isNarrowing || ![self beginSearch])
         return;
     auto snapshot = _candidates;
-    ValueType type = SYValueTypeUtil::fromString(_searchType);
+    const ValueType type = [self valueType];
     __block std::vector<Scanner::Candidate> kept;
     SYAsync(
         ^{
-            kept = Scanner::narrowResults(snapshot, type, compareMode,
-                                          target ? target.bytes : nullptr);
+            kept = Scanner::narrowResults(snapshot, type, mode, target.bytes);
         },
         ^{
             self->_candidates = std::move(kept);
@@ -282,25 +288,28 @@ using namespace Shirayuki;
         });
 }
 
-- (size_t)currentValueSize {
-    // Defer to the core rather than re-deriving widths from strings here. The
-    // hand-rolled version this replaces returned 4 for int8, uint8, uint16 and
-    // every unsigned type, and 4 for "hex"/"string"/"regex" too.
-    return SYValueTypeUtil::sizeOfTag(_searchType);
+// The value at `address` now, or nil if it cannot be read. A numeric value is
+// re-parseable unless `annotated`, which adds the hex form for display; raw
+// searches show a fixed number of bytes.
+- (NSString *)valueAtAddress:(uintptr_t)address annotated:(BOOL)annotated {
+    const BOOL numeric = [self isNumericType];
+    uint8_t buf[kMaxValueSize] = {};
+    const size_t width = numeric ? valueTypeSize([self valueType]) : sizeof(buf);
+    if (Memory::read(address, buf, width) != Status::Success)
+        return nil;
+    if (!numeric)
+        return @(Hex::fromBytes(buf, width).c_str());
+    return annotated ? SYValueTypeUtil::displayValue(buf, _searchType)
+                     : SYValueTypeUtil::formatValue(buf, _searchType);
 }
 
 - (void)batchModify:(NSString *)value {
     if (_searching || ![self isNumericType])
         return;
     uint8_t buf[kMaxValueSize] = {};
-    // The discarded parse result meant an unparseable value wrote the zeroed
-    // buffer to every address in the result set.
-    const size_t n = SYValueTypeUtil::parseValue(value, _searchType, buf);
-    if (n == 0) {
-        [SYToast show:[NSString stringWithFormat:@"Invalid %@ value", _searchType]
-                 type:SYToastError];
+    const size_t n = [self parseValue:value into:buf];
+    if (!n)
         return;
-    }
 
     size_t count = 0;
     for (const auto &candidate : _candidates) {
@@ -338,18 +347,13 @@ using namespace Shirayuki;
 
     NSMutableArray *items = [NSMutableArray arrayWithCapacity:_candidates.size()];
     for (const auto &candidate : _candidates) {
-        uintptr_t addr = candidate.address;
-        uint8_t buf[kMaxValueSize] = {};
-        size_t width = [self isNumericType] ? [self currentValueSize] : sizeof(buf);
-        if (Memory::read(addr, buf, width) != Status::Success)
-            continue;
-        NSString *val = [self isNumericType] ? SYValueTypeUtil::formatValue(buf, _searchType)
-                                             : @(Hex::fromBytes(buf, width).c_str());
-        [items addObject:@{
-            @"address" : [NSString stringWithFormat:@"0x%lX", addr],
-            @"value" : val,
-            @"type" : _searchType
-        }];
+        NSString *value = [self valueAtAddress:candidate.address annotated:NO];
+        if (value)
+            [items addObject:@{
+                @"address" : SYFormatAddress(candidate.address),
+                @"value" : value,
+                @"type" : _searchType
+            }];
     }
 
     NSError *err = nil;
@@ -359,18 +363,10 @@ using namespace Shirayuki;
     if (!data || err)
         return nil;
 
-    // Save to Documents/Shirayuki/
-    NSArray *paths =
-        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSString *docs = paths.firstObject;
-    NSString *dir = [docs stringByAppendingPathComponent:@"Shirayuki"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir
-                              withIntermediateDirectories:YES
-                                               attributes:nil
-                                                    error:nil];
-    NSTimeInterval ts = [[NSDate date] timeIntervalSince1970];
-    NSString *filename = [NSString stringWithFormat:@"results_%lld.json", (long long)ts];
-    NSString *path = [dir stringByAppendingPathComponent:filename];
+    NSString *filename = [NSString
+        stringWithFormat:@"results_%lld.json", (long long)NSDate.date.timeIntervalSince1970];
+    NSString *path =
+        [@(SessionManager::defaultDirectory().c_str()) stringByAppendingPathComponent:filename];
     return [data writeToFile:path atomically:YES] ? path : nil;
 }
 
@@ -383,20 +379,11 @@ using namespace Shirayuki;
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
-    uintptr_t addr = _candidates[row].address;
-    uint8_t buf[kMaxValueSize] = {};
-    // displayValue, not formatValue: the cell wants the annotated form. Say so
-    // plainly when the address can no longer be read, rather than formatting a
-    // zeroed buffer as if it were a real value.
-    NSString *valueStr = @"<unreadable>";
-    size_t width = [self isNumericType] ? [self currentValueSize] : sizeof(buf);
-    if (Memory::read(addr, buf, width) == Status::Success)
-        valueStr = [self isNumericType] ? SYValueTypeUtil::displayValue(buf, _searchType)
-                                        : @(Hex::fromBytes(buf, width).c_str());
-
+    // Say so when the address can no longer be read, rather than showing a zero.
+    const uintptr_t address = _candidates[row].address;
     [cell configureWithIcon:[SYTheme icon:@"memorychip" size:14]
-                      title:[NSString stringWithFormat:@"0x%lX", addr]
-                     detail:valueStr
+                      title:SYFormatAddress(address)
+                     detail:[self valueAtAddress:address annotated:YES] ?: @"<unreadable>"
                       badge:[self shortType]
                  badgeColor:[SYTheme accentDim]];
     return cell;
@@ -412,10 +399,8 @@ using namespace Shirayuki;
 }
 
 - (void)didLongPressRow:(NSInteger)row {
-    uintptr_t addr = _candidates[row].address;
-    NSString *addrStr = [NSString stringWithFormat:@"0x%lX", addr];
-    [UIPasteboard generalPasteboard].string = addrStr;
-    [SYToast show:[NSString stringWithFormat:@"Copied %@", addrStr] type:SYToastInfo];
+    NSString *address = SYFormatAddress(_candidates[row].address);
+    SYCopy(address, [NSString stringWithFormat:@"Copied %@", address]);
 }
 
 @end

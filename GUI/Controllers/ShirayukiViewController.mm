@@ -1,5 +1,5 @@
-#import "Freeze.hpp"
 #import "SYDumpHandler.h"
+#import "SYFeedback.h"
 #import "SYFreezeHandler.h"
 #import "SYModuleHandler.h"
 #import "SYPanelTabBar.h"
@@ -12,9 +12,10 @@
 #import "SYThreadHandler.h"
 #import "SYToast.h"
 #import "SYWatchHandler.h"
-#import "Session.hpp"
+#import "Session/Session.hpp"
 #import "ShirayukiViewController+Private.h"
 #import "ShirayukiWindow.h"
+#import "Workers/Freeze.hpp"
 
 using namespace Shirayuki;
 
@@ -55,62 +56,40 @@ using namespace Shirayuki;
 }
 
 - (void)autoSaveSession {
-    // Collect current state into a Session and save
-    Shirayuki::Session session;
-
-    // Bundle ID of host app
-    NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"unknown";
-    session.targetBundle = [bundleId UTF8String];
+    Session session;
     session.name = "autosave";
+    session.targetBundle = [NSBundle.mainBundle.bundleIdentifier ?: @"unknown" UTF8String];
+    session.freezeEntries = FreezeManager::shared().entries();
+    session.patches = [self.patchHandler patchRecords];
+    for (NSString *query in [self.searchHandler searchHistory])
+        session.searchHistory.push_back([query UTF8String]);
 
-    // Freeze entries
-    session.freezeEntries = Shirayuki::FreezeManager::shared().entries();
-
-    // Patches from handler
-    for (NSDictionary *p in self.patchHandler.allPatches) {
-        Shirayuki::Session::PatchRecord pr;
-        pr.address = [p[@"address"] unsignedLongLongValue];
-        pr.patchHex = [p[@"hex"] UTF8String] ?: "";
-        pr.originalHex = [p[@"original"] UTF8String] ?: "";
-        pr.label = [p[@"label"] UTF8String] ?: "";
-        pr.autoApply = NO;
-        session.patches.push_back(pr);
-    }
-
-    // Search history
-    for (NSString *s in [self.searchHandler searchHistory]) {
-        session.searchHistory.push_back([s UTF8String]);
-    }
-
-    std::string path = Shirayuki::SessionManager::autoSavePath(session.targetBundle);
-    Shirayuki::SessionManager::save(session, path);
+    SessionManager::save(session, SessionManager::autoSavePath(session.targetBundle));
 }
 
 - (void)setupHandlers {
+    // Handlers the panel addresses by name; the rest are only reached as tabs.
     _searchHandler = [SYSearchHandler new];
-    _searchHandler.viewController = self;
     _patchHandler = [SYPatchHandler new];
-    _patchHandler.viewController = self;
     _freezeHandler = [SYFreezeHandler new];
-    _freezeHandler.viewController = self;
     _watchHandler = [SYWatchHandler new];
-    _watchHandler.viewController = self;
-    SYPointerHandler *ptr = [SYPointerHandler new];
-    ptr.viewController = self;
-    SYDumpHandler *dump = [SYDumpHandler new];
-    dump.viewController = self;
-    SYThreadHandler *thr = [SYThreadHandler new];
-    thr.viewController = self;
-    SYModuleHandler *mod = [SYModuleHandler new];
-    mod.viewController = self;
 
-    _handlers =
-        @[ _searchHandler, _patchHandler, _freezeHandler, _watchHandler, ptr, dump, thr, mod ];
+    _handlers = @[
+        _searchHandler, _patchHandler, _freezeHandler, _watchHandler, [SYPointerHandler new],
+        [SYDumpHandler new], [SYThreadHandler new], [SYModuleHandler new]
+    ];
+    for (id<SYTabHandler> handler in _handlers)
+        handler.viewController = self;
     _currentTabIndex = [_handlers indexOfObject:_searchHandler];
 }
 
 - (id<SYTabHandler>)currentHandler {
     return _handlers[_currentTabIndex];
+}
+
+- (BOOL)currentHandlerIsBusy {
+    id<SYTabHandler> handler = [self currentHandler];
+    return [handler respondsToSelector:@selector(isBusy)] && [handler isBusy];
 }
 
 #pragma mark - Tab
@@ -128,25 +107,54 @@ using namespace Shirayuki;
 }
 
 - (void)updateForCurrentTab:(BOOL)animated {
-    id<SYTabHandler> h = [self currentHandler];
-
     [_tabBar selectTabAtIndex:_currentTabIndex animated:animated];
+    [self updateInputArea];
+    [self updateTypeMenu];
+    [self updateNarrowBar];
+    [self updateTableArea];
+}
 
-    BOOL busy = [h respondsToSelector:@selector(isBusy)] && [h isBusy];
+- (void)updateInputArea {
+    id<SYTabHandler> h = [self currentHandler];
+    const BOOL busy = [self currentHandlerIsBusy];
+
     _inputField.enabled = !busy;
-    _tableView.userInteractionEnabled = !busy;
-    _actionButton.enabled = !busy;
-    _actionButton.alpha = busy ? 0.55 : 1;
+    _inputField.accessibilityLabel = [NSString stringWithFormat:@"%@ input", [h tabTitle]];
+    _inputField.attributedPlaceholder = [[NSAttributedString alloc]
+        initWithString:[h placeholder]
+            attributes:@{NSForegroundColorAttributeName : [SYTheme textMuted]}];
+
+    // The spinner takes the icon's place inside the button.
     if (busy)
         [_activityIndicator startAnimating];
     else
         [_activityIndicator stopAnimating];
+    _actionButton.enabled = !busy;
+    _actionButton.alpha = busy ? 0.55 : 1;
+    [_actionButton
+        setImage:busy ? nil : [SYTheme icon:[h actionIcon] size:16 color:[SYTheme onFill]]
+        forState:UIControlStateNormal];
     _actionButton.accessibilityLabel =
         h == self.searchHandler
             ? (self.searchHandler.isNarrowing ? @"Narrow results" : @"Search memory")
             : [h tabTitle];
-    _inputField.accessibilityLabel = [NSString stringWithFormat:@"%@ input", [h tabTitle]];
-    [self updateTypeMenu];
+}
+
+// Shown only for a search that has results to narrow.
+- (void)updateNarrowBar {
+    const BOOL visible =
+        [self currentHandler] == self.searchHandler && self.searchHandler.isNarrowing;
+    const BOOL busy = [self currentHandlerIsBusy];
+    _narrowBar.hidden = !visible;
+    _narrowHeightConstraint.constant = visible ? 32 : 0;
+    _narrowBar.userInteractionEnabled = !busy;
+    _narrowBar.alpha = busy ? 0.5 : 1;
+}
+
+- (void)updateTableArea {
+    id<SYTabHandler> h = [self currentHandler];
+    const BOOL busy = [self currentHandlerIsBusy];
+
     _statusLabel.text = [h respondsToSelector:@selector(statusText)]
                             ? [h statusText]
                             : [NSString stringWithFormat:@"%ld entries", (long)[h numberOfRows]];
@@ -155,29 +163,9 @@ using namespace Shirayuki;
             ? [h emptyStateMessage]
             : [NSString stringWithFormat:@"No %@ entries yet\n%@", [h tabTitle], [h placeholder]];
     _tableView.backgroundView = !busy && [h numberOfRows] == 0 ? _emptyStateLabel : nil;
-
-    // Update input
-    _inputField.attributedPlaceholder = [[NSAttributedString alloc]
-        initWithString:[h placeholder]
-            attributes:@{NSForegroundColorAttributeName : [SYTheme textMuted]}];
-    [_typeButton setTitle:[h typeLabel] forState:UIControlStateNormal];
-    [_actionButton
-        setImage:busy ? nil : [SYTheme icon:[h actionIcon] size:16 color:[SYTheme onFill]]
-        forState:UIControlStateNormal];
-
-    // Show narrow bar only for search in narrowing mode
-    BOOL showNarrow = (h == self.searchHandler && [self.searchHandler isNarrowing]);
-    _narrowBar.hidden = !showNarrow;
-    _narrowHeightConstraint.constant = showNarrow ? 32 : 0;
-    _narrowBar.userInteractionEnabled = !busy;
-    _narrowBar.alpha = busy ? 0.5 : 1;
-
-    // Adjust row height
-    if ([h respondsToSelector:@selector(rowHeight)]) {
-        _tableView.rowHeight = [h rowHeight];
-    } else {
-        _tableView.rowHeight = 56;
-    }
+    _tableView.userInteractionEnabled = !busy;
+    _tableView.rowHeight =
+        [h respondsToSelector:@selector(rowHeight)] ? [h rowHeight] : kDefaultRowHeight;
 }
 
 #pragma mark - Actions
@@ -202,6 +190,7 @@ using namespace Shirayuki;
     _typeButton.enabled = searchable && ![self.searchHandler isBusy];
     _typeButton.accessibilityLabel = searchable ? @"Search value type" : @"Value type";
     _typeButton.accessibilityValue = [[self currentHandler] typeLabel];
+    [_typeButton setTitle:[[self currentHandler] typeLabel] forState:UIControlStateNormal];
     NSMutableArray<UIAction *> *actions = [NSMutableArray new];
     __weak typeof(self) weakSelf = self;
     for (NSString *type in [self.searchHandler availableTypes]) {
@@ -224,30 +213,20 @@ using namespace Shirayuki;
 }
 
 - (void)actionTapped {
-    id<SYTabHandler> handler = [self currentHandler];
-    if ([handler respondsToSelector:@selector(isBusy)] && [handler isBusy])
+    if ([self currentHandlerIsBusy])
         return;
     [self dismissHistory];
     NSString *input = _inputField.text;
     [_inputField resignFirstResponder];
-
-    UIImpactFeedbackGenerator *haptic =
-        [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
-
+    SYHaptic(UIImpactFeedbackStyleLight);
     [[self currentHandler] performAction:input ?: @""];
 }
 
 - (void)narrowTapped:(UIButton *)sender {
-    static NSArray *modes = nil;
-    if (!modes)
-        modes = @[ @"changed", @"unchanged", @"increased", @"decreased" ];
-
-    if (sender.tag < (NSInteger)modes.count) {
-        [self.searchHandler narrow:modes[sender.tag]];
-    } else {
+    if (sender.tag == kNarrowResetTag)
         [self.searchHandler resetSearch];
-    }
+    else
+        [self.searchHandler narrow:(CompareMode)sender.tag];
     [self updateForCurrentTab:NO];
 }
 
@@ -303,27 +282,8 @@ using namespace Shirayuki;
 
     // Freeze tab: show auto-increment menu on long press
     if ([self currentHandler] == self.freezeHandler) {
-        UIAlertController *sheet =
-            [UIAlertController alertControllerWithTitle:@"Freeze Options"
-                                                message:nil
-                                         preferredStyle:UIAlertControllerStyleActionSheet];
-        NSInteger row = indexPath.row;
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Toggle Auto-Increment"
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *a) {
-                                                    [self.freezeHandler
-                                                        toggleAutoIncrementForRow:row];
-                                                }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Copy Address"
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *a) {
-                                                    [self.freezeHandler didLongPressRow:row];
-                                                }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel"
-                                                  style:UIAlertActionStyleCancel
-                                                handler:nil]];
-        [self presentActionSheet:sheet
-                      sourceView:[_tableView cellForRowAtIndexPath:indexPath] ?: _tableView];
+        [self showFreezeOptionsForRow:indexPath.row
+                           sourceView:[_tableView cellForRowAtIndexPath:indexPath] ?: _tableView];
         return;
     }
 

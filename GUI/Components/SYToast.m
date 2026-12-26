@@ -1,5 +1,6 @@
 #import "SYToast.h"
 #import "SYDispatchUtil.h"
+#import "SYFeedback.h"
 #import "SYTheme.h"
 
 static const NSTimeInterval kDefaultDuration = 2.0;
@@ -146,10 +147,7 @@ static __weak UIView *presentationView;
             }];
 
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
-        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc]
-            initWithStyle:type == SYToastError ? UIImpactFeedbackStyleHeavy
-                                               : UIImpactFeedbackStyleLight];
-        [haptic impactOccurred];
+        SYHaptic(type == SYToastError ? UIImpactFeedbackStyleHeavy : UIImpactFeedbackStyleLight);
     });
 }
 
