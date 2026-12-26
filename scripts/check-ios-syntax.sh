@@ -35,16 +35,13 @@ OBJ_DIR=$(mktemp -d)
 trap 'rm -rf "$OBJ_DIR"' EXIT
 
 # Mirrors Shirayuki_CFLAGS / Shirayuki_CCFLAGS in the Makefile. Keep in sync.
+GUI_DIRS=(GUI/*)
 COMMON_FLAGS=(
     -isysroot "$SDK"
     -target "arm64-apple-ios${DEPLOY_TARGET}"
     -fobjc-arc
     "-I$PWD/ShirayukiMemory"
-    "-I$PWD/GUI/Appearance"
-    "-I$PWD/GUI/Controllers"
-    "-I$PWD/GUI/Components"
-    "-I$PWD/GUI/Support"
-    "-I$PWD/GUI/Handlers"
+    "${GUI_DIRS[@]/#/-I$PWD/}"
     -Wall
     -Wextra
     -Wno-unused-parameter

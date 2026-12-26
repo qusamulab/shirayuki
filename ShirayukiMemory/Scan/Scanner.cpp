@@ -1,5 +1,5 @@
-#include "Scanner.hpp"
-#include "Memory.hpp"
+#include "Scan/Scanner.hpp"
+#include "Access/Memory.hpp"
 #include "ShirayukiConfig.hpp"
 #include <algorithm>
 #include <cstring>

@@ -56,7 +56,7 @@ new core file is picked up automatically. The pure C++ scan bridge in
 | `test_workers` | freeze holds a value, pause/resume/remove, conditional threshold ordering, watch change detection, prompt `stop()`, repeated start/stop, interval clamping |
 | `test_session` | JSON scalars, malformed input rejection, escape round trips, unicode, large addresses, full session save/load, corrupt-file handling |
 
-There is no external test framework — `tests/syharness.hpp` is a few dozen lines of
+There is no external test framework — `tests/core/syharness.hpp` is a few dozen lines of
 `SY_CHECK` macros, so `cmake && ctest` works on a bare machine.
 
 ### Writing a test

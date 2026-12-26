@@ -1,7 +1,7 @@
 #ifndef SHIRAYUKI_READ_CACHE_HPP
 #define SHIRAYUKI_READ_CACHE_HPP
 
-#include "Memory.hpp"
+#include "Access/Memory.hpp"
 #include <utility>
 
 namespace Shirayuki {

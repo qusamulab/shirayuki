@@ -97,20 +97,20 @@ flag above. Do not reintroduce workarounds for either.
 |---|---|
 | `ShirayukiMemory/ShirayukiMemory.hpp` | Compatibility umbrella; internal code includes the feature headers it uses |
 | `ShirayukiMemory/ShirayukiConfig.hpp` | All tunables and limits. New magic numbers belong here |
-| `ShirayukiMemory/Memory.cpp` | Mach VM read/write, region enumeration, region filters |
-| `ShirayukiMemory/Scanner.cpp` | Value / pattern / string / regex / fuzzy scans, result narrowing. Reads chunked copies via `Memory::read` — never dereference target memory directly |
-| `ShirayukiMemory/ValueFormat.cpp` | Type metadata, tag vocabulary, parse, format, `compareTypedBytes`. Add a type here, not in a new switch |
-| `ShirayukiMemory/Image.cpp` | Image base / slide lookup, symbol resolution |
-| `ShirayukiMemory/Patch.cpp`, `Hex.cpp`, `Disasm.cpp` | Byte patching, hex conversion/dump, ARM64 disassembly |
-| `ShirayukiMemory/Freeze.cpp` | FreezeManager: periodic writer, auto-increment, conditional triggers |
-| `ShirayukiMemory/Watchpoint.cpp` | WatchManager: polling monitor, change detection, conditional triggers |
-| `ShirayukiMemory/PointerScan.cpp` | Recursive pointer chain finder, chain validation |
-| `ShirayukiMemory/GroupScan.cpp` | Multi-field struct matching (anchor sweep + verify) |
-| `ShirayukiMemory/Snapshot.cpp` | Range capture and byte-level diff |
-| `ShirayukiMemory/ReadCache.cpp` | Per-thread TTL read cache for the poll loops |
-| `ShirayukiMemory/ThreadList.cpp`, `Speedhack.cpp` | Thread enumeration; speedhack (skeleton, needs on-device work) |
-| `ShirayukiMemory/Json.cpp` | Minimal JSON reader/writer, so the core needs no Foundation |
-| `ShirayukiMemory/Session.cpp` | Save/load for bookmarks, patches, freezes, chains. Addresses persist as hex strings and types as tags, so neither exceeding 2^53 nor reordering the enum corrupts a session |
+| `ShirayukiMemory/Access/Memory.cpp` | Mach VM read/write, region enumeration, region filters |
+| `ShirayukiMemory/Scan/Scanner.cpp` | Value / pattern / string / regex / fuzzy scans, result narrowing. Reads chunked copies via `Memory::read` — never dereference target memory directly |
+| `ShirayukiMemory/Values/ValueFormat.cpp` | Type metadata, tag vocabulary, parse, format, `compareTypedBytes`. Add a type here, not in a new switch |
+| `ShirayukiMemory/Process/Image.cpp` | Image base / slide lookup, symbol resolution |
+| `ShirayukiMemory/Access/Patch.cpp`, `Hex.cpp`, `Disasm.cpp` | Byte patching, hex conversion/dump, ARM64 disassembly |
+| `ShirayukiMemory/Workers/Freeze.cpp` | FreezeManager: periodic writer, auto-increment, conditional triggers |
+| `ShirayukiMemory/Workers/Watchpoint.cpp` | WatchManager: polling monitor, change detection, conditional triggers |
+| `ShirayukiMemory/Scan/PointerScan.cpp` | Recursive pointer chain finder, chain validation |
+| `ShirayukiMemory/Scan/GroupScan.cpp` | Multi-field struct matching (anchor sweep + verify) |
+| `ShirayukiMemory/Access/Snapshot.cpp` | Range capture and byte-level diff |
+| `ShirayukiMemory/Access/ReadCache.cpp` | Per-thread TTL read cache for the poll loops |
+| `ShirayukiMemory/Process/ThreadList.cpp`, `Speedhack.cpp` | Thread enumeration; speedhack (skeleton, needs on-device work) |
+| `ShirayukiMemory/Session/Json.cpp` | Minimal JSON reader/writer, so the core needs no Foundation |
+| `ShirayukiMemory/Session/Session.cpp` | Save/load for bookmarks, patches, freezes, chains. Addresses persist as hex strings and types as tags, so neither exceeding 2^53 nor reordering the enum corrupts a session |
 | `GUI/Handlers/SYTabHandler.h` | Protocol every tab implements |
 | `GUI/Support/SYInput.h/.m` | `SYFormatAddress` and `SYCommand` — the one address parser. Free functions are `extern "C"` so `.mm` callers link |
 | `GUI/Support/SYValueTypeUtil.h` | ObjC++ adapters over `ValueFormat`. Must not reimplement sizes or tag lookups |

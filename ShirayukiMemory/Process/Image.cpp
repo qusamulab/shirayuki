@@ -1,4 +1,4 @@
-#include "Image.hpp"
+#include "Process/Image.hpp"
 #include <dlfcn.h>
 
 #include <mach-o/dyld.h>

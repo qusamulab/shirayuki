@@ -1,9 +1,9 @@
 #import "SYPointerHandler.h"
-#import "PointerScan.hpp"
 #import "SYDispatchUtil.h"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
+#import "Scan/PointerScan.hpp"
 #import "ShirayukiViewController.h"
 
 using namespace Shirayuki;

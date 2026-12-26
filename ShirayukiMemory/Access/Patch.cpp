@@ -1,6 +1,6 @@
-#include "Patch.hpp"
-#include "Hex.hpp"
-#include "Memory.hpp"
+#include "Access/Patch.hpp"
+#include "Access/Hex.hpp"
+#include "Access/Memory.hpp"
 #include <cstring>
 
 namespace Shirayuki {

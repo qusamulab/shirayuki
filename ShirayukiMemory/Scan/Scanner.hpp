@@ -1,8 +1,8 @@
 #ifndef SHIRAYUKI_SCANNER_HPP
 #define SHIRAYUKI_SCANNER_HPP
 
-#include "Image.hpp"
-#include "ValueFormat.hpp"
+#include "Process/Image.hpp"
+#include "Values/ValueFormat.hpp"
 #include <cstring>
 
 namespace Shirayuki {

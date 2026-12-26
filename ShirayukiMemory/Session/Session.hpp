@@ -1,9 +1,9 @@
 #ifndef SHIRAYUKI_SESSION_HPP
 #define SHIRAYUKI_SESSION_HPP
 
-#include "Freeze.hpp"
-#include "PointerScan.hpp"
-#include "ValueFormat.hpp"
+#include "Scan/PointerScan.hpp"
+#include "Values/ValueFormat.hpp"
+#include "Workers/Freeze.hpp"
 #include <string>
 
 namespace Shirayuki {

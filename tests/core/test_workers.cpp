@@ -3,9 +3,9 @@
 //
 // These tests own their own manager instances rather than using shared(), which
 // is deliberately leaked so the singleton is never torn down inside a host app.
-#include "Freeze.hpp"
 #include "ShirayukiMemory.hpp"
-#include "Watchpoint.hpp"
+#include "Workers/Freeze.hpp"
+#include "Workers/Watchpoint.hpp"
 #include "syharness.hpp"
 
 #include <atomic>

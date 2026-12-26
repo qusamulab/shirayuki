@@ -1,6 +1,6 @@
-#include "PointerScan.hpp"
-#include "Image.hpp"
-#include "Memory.hpp"
+#include "Scan/PointerScan.hpp"
+#include "Access/Memory.hpp"
+#include "Process/Image.hpp"
 #include "ShirayukiConfig.hpp"
 #include <algorithm>
 #include <cstring>

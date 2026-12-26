@@ -1,5 +1,5 @@
 #include "SYScanHelper.hpp"
-#include "ValueFormat.hpp"
+#include "Values/ValueFormat.hpp"
 #include "syharness.hpp"
 
 #include <algorithm>

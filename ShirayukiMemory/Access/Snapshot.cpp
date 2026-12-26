@@ -1,5 +1,5 @@
-#include "Snapshot.hpp"
-#include "Memory.hpp"
+#include "Access/Snapshot.hpp"
+#include "Access/Memory.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <fstream>

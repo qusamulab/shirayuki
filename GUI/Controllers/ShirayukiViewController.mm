@@ -1,4 +1,3 @@
-#import "Freeze.hpp"
 #import "SYDumpHandler.h"
 #import "SYFreezeHandler.h"
 #import "SYModuleHandler.h"
@@ -12,9 +11,10 @@
 #import "SYThreadHandler.h"
 #import "SYToast.h"
 #import "SYWatchHandler.h"
-#import "Session.hpp"
+#import "Session/Session.hpp"
 #import "ShirayukiViewController+Private.h"
 #import "ShirayukiWindow.h"
+#import "Workers/Freeze.hpp"
 
 using namespace Shirayuki;
 

@@ -4,8 +4,8 @@
 // NSJSONSerialization, and `load` had no caller anywhere — so nothing had ever
 // verified that a saved session could be read back at all. It could not: the
 // writer left `\r`, `\b`, `\f` and control characters unescaped.
-#include "Json.hpp"
-#include "Session.hpp"
+#include "Session/Json.hpp"
+#include "Session/Session.hpp"
 #include "syharness.hpp"
 
 #include <cstdio>

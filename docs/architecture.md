@@ -62,7 +62,7 @@ because both translation units type-check fine in isolation. That is why
 
 ## Where type behaviour lives
 
-Everything type-dependent is in **`ShirayukiMemory/ValueFormat.cpp`**: byte width,
+Everything type-dependent is in **`ShirayukiMemory/Values/ValueFormat.cpp`**: byte width,
 tag vocabulary, parsing, formatting, comparison. Adding a `ValueType` means
 touching that file and the enum — not writing a new `switch`.
 

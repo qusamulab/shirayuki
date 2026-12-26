@@ -1,5 +1,5 @@
-#include "GroupScan.hpp"
-#include "Memory.hpp"
+#include "Scan/GroupScan.hpp"
+#include "Access/Memory.hpp"
 #include "ShirayukiConfig.hpp"
 #include <cstring>
 

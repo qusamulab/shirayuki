@@ -1,7 +1,7 @@
 #ifndef SHIRAYUKI_WATCHPOINT_HPP
 #define SHIRAYUKI_WATCHPOINT_HPP
 
-#include "ValueFormat.hpp"
+#include "Values/ValueFormat.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>

@@ -1,10 +1,10 @@
 #import "SYFreezeHandler.h"
-#import "Freeze.hpp"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "SYValueTypeUtil.h"
 #import "ShirayukiViewController.h"
+#import "Workers/Freeze.hpp"
 
 using namespace Shirayuki;
 

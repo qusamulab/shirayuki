@@ -1,6 +1,6 @@
 #include "SYScanHelper.hpp"
-#include "Memory.hpp"
-#include "Scanner.hpp"
+#include "Access/Memory.hpp"
+#include "Scan/Scanner.hpp"
 #include <cstdlib>
 #include <cstring>
 #include <vector>

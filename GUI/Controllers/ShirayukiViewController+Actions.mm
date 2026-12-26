@@ -1,4 +1,4 @@
-#import "Memory.hpp"
+#import "Access/Memory.hpp"
 #import "SYFreezeHandler.h"
 #import "SYInput.h"
 #import "SYPatchHandler.h"

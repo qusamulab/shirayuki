@@ -1,5 +1,5 @@
-#include "Memory.hpp"
-#include "Image.hpp"
+#include "Access/Memory.hpp"
+#include "Process/Image.hpp"
 #include <libkern/OSCacheControl.h>
 #include <mach-o/getsect.h>
 #include <mach/vm_map.h>

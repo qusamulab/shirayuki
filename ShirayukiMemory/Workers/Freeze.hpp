@@ -1,7 +1,7 @@
 #ifndef SHIRAYUKI_FREEZE_HPP
 #define SHIRAYUKI_FREEZE_HPP
 
-#include "ValueFormat.hpp"
+#include "Values/ValueFormat.hpp"
 #include <atomic>
 #include <condition_variable>
 #include <functional>

@@ -1,5 +1,5 @@
 #import "SYModuleHandler.h"
-#import "Image.hpp"
+#import "Process/Image.hpp"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"

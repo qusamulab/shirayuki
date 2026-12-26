@@ -1,5 +1,5 @@
-#include "Freeze.hpp"
-#include "Memory.hpp"
+#include "Workers/Freeze.hpp"
+#include "Access/Memory.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstring>

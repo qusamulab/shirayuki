@@ -1,5 +1,5 @@
-#include "Watchpoint.hpp"
-#include "Memory.hpp"
+#include "Workers/Watchpoint.hpp"
+#include "Access/Memory.hpp"
 #include <cstring>
 
 namespace Shirayuki {

@@ -1,5 +1,5 @@
-#include "Disasm.hpp"
-#include "Memory.hpp"
+#include "Process/Disasm.hpp"
+#include "Access/Memory.hpp"
 #include <iomanip>
 #include <sstream>
 #include <string>

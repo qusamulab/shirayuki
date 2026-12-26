@@ -6,7 +6,7 @@
 #import "SYValueTypeUtil.h"
 #import "ShirayukiConfig.hpp"
 #import "ShirayukiViewController.h"
-#import "Watchpoint.hpp"
+#import "Workers/Watchpoint.hpp"
 
 using namespace Shirayuki;
 

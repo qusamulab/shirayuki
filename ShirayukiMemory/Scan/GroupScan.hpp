@@ -1,7 +1,7 @@
 #ifndef SHIRAYUKI_GROUP_SCAN_HPP
 #define SHIRAYUKI_GROUP_SCAN_HPP
 
-#include "ValueFormat.hpp"
+#include "Values/ValueFormat.hpp"
 #include <vector>
 
 namespace Shirayuki {

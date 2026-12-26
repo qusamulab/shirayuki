@@ -1,9 +1,9 @@
 #import "SYThreadHandler.h"
+#import "Process/ThreadList.hpp"
 #import "SYResultCell.h"
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "ShirayukiViewController.h"
-#import "ThreadList.hpp"
 
 using namespace Shirayuki;
 
