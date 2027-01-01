@@ -3,7 +3,7 @@
 ```
 Tweak/Tweak.xm          Logos entry point and floating button
         │
-GUI/Controllers/        panel lifecycle and routing; Layout / Actions categories
+GUI/Controllers/        panel lifecycle and routing; Layout / Actions / Session
         ├── Appearance/ panel preferences, dynamic colors, fonts and symbols
         ├── Components/ header, tab bar, reusable cells, toast, search history
         ├── Support/    input parsing, dispatch, C++ scan bridge
@@ -13,7 +13,8 @@ ShirayukiMemory/        pure C++
         ├── Session/    JSON and session files
         ├── Workers/    polling thread, freeze and watch managers
         ├── Scan/       value, pattern, group and pointer scans
-        ├── Process/    images, threads, disassembly, speedhack
+        ├── Process/    images, pointer chains, threads, disassembly,
+        │               speedhack, write tracing
         ├── Access/     reading, writing, patching, snapshots, hex
         └── Values/     value types, parsing, formatting
 ```
@@ -124,6 +125,15 @@ indistinguishable from a real `0`. `Memory::readValue` returns `Status`;
 `tryReadValue` returns `std::optional`. Displaying an unchecked `0` in an editable
 field is how a failed read became a real zero write.
 
+**Never restore a raw address.** ASLR moves everything between launches, so an address
+from a session file points at unrelated memory. `PointerChain::forAddress` turns it into
+image plus offset when saving, and `SessionManager::checkPatch` compares the original
+bytes before a saved patch may be written.
+
+**An image ends where its segments end.** The heap often lies within 256 MB of one, so a
+distance check reports heap addresses as part of an image. Use `Image::containing` or
+`Image::segments`.
+
 **Check `ValueFormat::parse`'s return.** `0` means rejected. Writing the zeroed
 buffer anyway turns a typo into a wrong memory write.
 
@@ -152,6 +162,39 @@ which runs one pass, waits for the interval, and repeats.
   is a known way to deadlock. Their constructors are public so tests can own an
   instance instead.
 
+## Numeric searches
+
+`CandidateSet` holds every address a search is still considering. It stores one block per
+scanned chunk: the chunk and a bitmap while many slots match, slot numbers and values
+once few do. An unknown-value scan of tens of millions of slots therefore costs little
+more than the memory it covers. It works within a memory budget and reports when that
+ran out.
+
+`ValueQuery` is the condition for a slot, for the first scan and for narrowing alike. The
+narrow bar, the input field and the Watch tab all build one.
+
+## Speedhack
+
+`SymbolRebinder` rewrites the imported-function tables of the app's own images, so calls
+to the clock functions reach replacements. Nothing in system code is patched, which keeps
+UIKit and the panel on real time. A `Timeline` maps real to scaled time. Changing the
+speed publishes a new one that continues from the current value, without a lock, because
+clocks are read from every thread, all the time.
+
+The panel never uninstalls it. That would set the clocks back to real time, and code that
+measures intervals does not expect negative ones.
+
+## Write tracing
+
+`AccessTracer` sets an ARM hardware watchpoint on every thread and receives the
+exceptions on a Mach port. A write stops its thread *before* the instruction runs, so the
+worker records it, removes the watchpoint, single-steps the thread and puts it back.
+
+The stopped thread may hold any lock, including malloc's. The worker therefore neither
+allocates nor locks while handling an exception; hits go into a fixed table of atomics.
+Load-exclusive/store-exclusive pairs cannot be single-stepped, since the exception clears
+the exclusive monitor and the loop would never end.
+
 ## Panel appearance
 
 `SYAppearance` applies the selected style to the panel controller. The preference
@@ -177,7 +220,7 @@ suppresses new messages.
 Each tab is one class implementing `SYTabHandler` (`GUI/Handlers/SYTabHandler.h`): title,
 icon, placeholder, type label, action icon, plus `performAction:` and the table
 data methods. Optional hooks cover row selection, deletion, long-press and row
-height.
+height. `addActionsForRow:toSheet:` and `addActionsToSheet:` fill the long-press sheets.
 
 `ShirayukiViewController` owns the handler array and routes to the selected one.
 
@@ -186,14 +229,13 @@ model. Freeze and Watch keep none: their rows read the manager's own list, so th
 table cannot disagree with what the worker is doing.
 
 View construction lives in `ShirayukiViewController+Layout.mm`; action sheets and
-memory editing live in `+Actions.mm`. `+Private.h` shares internal properties
+memory editing live in `+Actions.mm`; saving and restoring live in `+Session.mm`. `+Private.h` shares internal properties
 without expanding the public controller API. Concrete handler references keep
 cross-tab actions independent of tab ordering.
 
-Search results use `Scanner::Candidate` directly, including their byte snapshots.
-The handler delegates narrowing to `Scanner::narrowResults`; the GUI does not
-maintain a second comparison implementation. Numeric scan widths come from
-`ValueFormat`; the bridge sends them directly to `findValueBytes`.
+Numeric searches use `CandidateSet`, and the table lists its first `kMaxScanResults`
+addresses. Pattern and text searches go through `SYScanScope`, group searches through
+`GroupScanner`. The GUI does not maintain a second comparison implementation.
 
 `SYSearchHistoryView` owns a separate table and backdrop. History rows cannot be
 routed to result editing or deletion, and its height is recalculated on each show.

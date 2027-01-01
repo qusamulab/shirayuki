@@ -63,12 +63,15 @@ heuristic cannot work on arm64.
 ## Images and symbols
 
 ```cpp
-ImageInfo img = Image::find("UnityFramework");   // substring match on the path
+ImageInfo img = Image::find("UnityFramework");   // path, file name or part of the path
 if (img.isValid()) {
     uintptr_t fn = Image::absoluteAddress(img, 0x123456);  // ASLR-independent
 }
 
 for (const auto &i : Image::listAll()) { /* i.name, i.base, i.slide */ }
+
+Image::containing(addr);      // the image whose segments hold addr, or invalid
+Image::listBundled();         // the app's own images, without system libraries
 
 uintptr_t sym = Image::findSymbol("libSystem.B.dylib", "malloc");  // 0 if absent
 ```
@@ -99,7 +102,32 @@ auto rex  = Scanner::findRegex(start, len, "HP:[0-9]+");
 auto fuzzy = Scanner::findValueFuzzy(start, len, 99.0, 0.5, ValueType::Float32);
 ```
 
-## Narrowing
+## Searching with many candidates
+
+`CandidateSet` keeps every match of a numeric search, tens of millions if need be, and
+narrows them in place. This is what the Search tab uses.
+
+```cpp
+ScanScope scope;                       // writable memory by default
+scope.image = "UnityFramework";        // or one image, or another scope.filter
+const auto regions = scope.regions();  // list before the set allocates
+
+ValueQuery query;                      // "100", ">100", "10..20", "100~5", "?"
+if (!ValueQuery::parse(">100", ValueType::Int32, query)) { /* invalid */ }
+
+CandidateSet set(ValueType::Int32);
+for (const auto &region : regions)
+    set.scan(region.start, region.size, query);
+
+// … let the app change the value …
+
+set.narrow(ValueQuery::sinceLastScan(CompareMode::Decreased));
+set.size();            // all of them
+set.addresses(2000);   // the first 2000
+set.isTruncated();     // true if the memory budget ran out
+```
+
+## Narrowing a small list
 
 ```cpp
 std::vector<Scanner::Candidate> candidates;
@@ -123,7 +151,8 @@ auto exact = Scanner::narrowResults(candidates, ValueType::Int32,
 ```
 
 Modes: `Exact` `Changed` `Unchanged` `Increased` `Decreased` `GreaterThan`
-`LessThan`. The last three need `compareValue`; the rest ignore it.
+`LessThan`. `Exact`, `GreaterThan` and `LessThan` need `compareValue`; the rest ignore
+it. `Between` needs two bounds, so use it through `ValueQuery`.
 
 For an unknown initial value, seed every aligned slot and narrow by behaviour:
 
@@ -192,6 +221,10 @@ float clampTo = 50.0f, threshold = 100.0f;
 fm.addConditional(addr, &clampTo, sizeof(clampTo), ValueType::Float32,
                   CompareMode::GreaterThan, &threshold, sizeof(threshold),
                   [](uint64_t id, uintptr_t a) { /* fired, outside the lock */ });
+
+// Or add, change and remove the condition of an existing entry
+fm.setCondition(id, CompareMode::LessThan, &threshold, sizeof(threshold));
+fm.clearCondition(id);
 ```
 
 ## Watch
@@ -229,7 +262,13 @@ for (const auto &chain : PointerScanner::scan(cfg)) {
 }
 ```
 
-Chains are module-relative, so they survive relaunches and ASLR.
+Chains are module-relative, so they survive relaunches and ASLR. `FreezeManager` and
+`WatchManager` accept one in place of an address and resolve it on every pass.
+
+```cpp
+// Image plus offset for a fixed address; empty for heap and stack
+PointerChain fixed = PointerChain::forAddress(addr);
+```
 
 ## Disassembly and hex
 
@@ -252,7 +291,7 @@ Session s;
 s.name         = "my session";
 s.targetBundle = "com.example.game";
 
-Bookmark b{ "player hp", addr, ValueType::Float32, "notes", "combat" };
+Bookmark b{ "player hp", addr, ValueType::Float32, "notes", "combat", chain };
 s.bookmarks.push_back(b);
 s.freezeEntries = FreezeManager::shared().entries();
 
@@ -263,20 +302,56 @@ if (SessionManager::load(path, loaded)) { /* … */ }
 
 SessionManager::listSessions();
 SessionManager::deleteSession(path);
+
+// Before writing a loaded patch: find its address in this launch, and make sure the
+// original bytes are there
+for (const auto &patch : loaded.patches) {
+    uintptr_t where = 0;
+    if (SessionManager::checkPatch(patch, where) == PatchCheck::Ready) { /* … */ }
+}
 ```
 
 Addresses persist as hex strings and types as tags, so values above 2^53 and a
 future reordering of `ValueType` both survive a round trip. `save` writes via a temp
 file and rename.
 
+## Speedhack
+
+```cpp
+#include "Process/Speedhack.hpp"
+
+if (Speedhack::install()) {
+    Speedhack::setScale(2.0);    // twice as fast, continuing from the current time
+    Speedhack::hookCount();      // 0: the app does not use the replaced functions
+}
+Speedhack::setScale(1.0);        // normal speed; prefer this over uninstall()
+```
+
+## Finding what writes to an address
+
+```cpp
+#include "Process/AccessTracer.hpp"
+
+auto &tracer = AccessTracer::shared();
+std::string error;
+if (!tracer.start(addr, sizeof(int32_t), &error)) { /* report error */ }
+
+// … let the app change the value …
+
+tracer.stop();
+for (const AccessHit &hit : tracer.hits()) {
+    // hit.pc, hit.lr (usually the caller), hit.count; most frequent first
+}
+```
+
 ## Other modules
 
-- **`GroupScan`** — match a multi-field struct in one pass, e.g. `{HP, MP, state}`.
+- **`GroupScan`** — match a multi-field struct in one pass.
+  `GroupPattern::parse` reads `i32=100 i32=50 0x10:f32=1.5`.
 - **`Snapshot`** — capture a range and diff two captures at byte level.
 - **`ReadCache`** — per-thread TTL cache, for polls tighter than the cache lifetime.
 - **`ThreadList`** — enumerate threads with ARM64 PC/SP/LR and run state.
-- **`Speedhack`** — API surface only; the `mach_absolute_time` interposition is
-  unimplemented.
+- **`SymbolRebinder`** — redirect the calls one image makes to imported functions.
 
 ## Configuration
 

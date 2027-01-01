@@ -64,4 +64,8 @@ using namespace Shirayuki;
     SYCopy(pc, [NSString stringWithFormat:@"Copied %@", pc]);
 }
 
+- (void)addActionsForRow:(NSInteger)row toSheet:(UIAlertController *)sheet {
+    [self.viewController addActionsForAddress:_threads[row].pc type:@"int32" toSheet:sheet];
+}
+
 @end

@@ -1,9 +1,13 @@
 #import "Access/Memory.hpp"
+#import "SYBookmarkHandler.h"
+#import "SYBrowseHandler.h"
+#import "SYDumpHandler.h"
+#import "SYFeedback.h"
 #import "SYFreezeHandler.h"
 #import "SYInput.h"
 #import "SYPatchHandler.h"
+#import "SYResultCell.h"
 #import "SYSearchHandler.h"
-#import "SYTheme.h"
 #import "SYToast.h"
 #import "SYValueTypeUtil.h"
 #import "SYWatchHandler.h"
@@ -21,102 +25,95 @@ static UIAlertController *actionSheet(NSString *title) {
 @implementation ShirayukiViewController (Actions)
 
 - (void)presentActionSheet:(UIAlertController *)sheet sourceView:(UIView *)source {
+    if (!sheet.actions.count)
+        return;
+    [sheet sy_addDismissAction:@"Cancel"];
     sheet.popoverPresentationController.sourceView = source;
     sheet.popoverPresentationController.sourceRect = source.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)actionLongPressed:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateBegan || [self currentHandlerIsBusy])
+    id<SYTabHandler> h = [self currentHandler];
+    if (gesture.state != UIGestureRecognizerStateBegan || [self currentHandlerIsBusy] ||
+        ![h respondsToSelector:@selector(addActionsToSheet:)])
         return;
-    if ([self currentHandler] == self.searchHandler && self.searchHandler.hasResults)
-        [self showSearchActions];
-    else if ([self currentHandler] == self.patchHandler)
-        [self showPatchActions];
-}
-
-- (void)showSearchActions {
-    UIAlertController *sheet = actionSheet(@"Search Actions");
-    [sheet sy_addAction:@"Export to JSON"
-                handler:^{
-                    [self exportSearchResults];
-                }];
-    if ([self.searchHandler isNumericType]) {
-        [sheet sy_addAction:@"Batch Modify"
-                    handler:^{
-                        [self showBatchModifyAlert];
-                    }];
-    }
-    [sheet sy_addAction:@"New Search"
-                handler:^{
-                    [self.searchHandler resetSearch];
-                }];
-    [sheet sy_addDismissAction:@"Cancel"];
+    UIAlertController *sheet = actionSheet([[h tabTitle] stringByAppendingString:@" Actions"]);
+    [h addActionsToSheet:sheet];
     [self presentActionSheet:sheet sourceView:self.actionButton];
 }
 
-- (void)exportSearchResults {
-    NSString *path = [self.searchHandler exportResultsAsJSON];
-    if (path)
-        [SYToast show:[NSString stringWithFormat:@"Saved: %@", path.lastPathComponent]
-                 type:SYToastSuccess];
-    else
-        [SYToast show:@"Export failed" type:SYToastError];
+@end
+
+@implementation ShirayukiViewController (MemoryEditing)
+
+- (void)showActionsForRow:(NSInteger)row {
+    id<SYTabHandler> h = [self currentHandler];
+    if (![h respondsToSelector:@selector(addActionsForRow:toSheet:)])
+        return;
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row
+                                                                                     inSection:0]];
+    UIAlertController *sheet = actionSheet(
+        [cell isKindOfClass:SYResultCell.class] ? ((SYResultCell *)cell).titleLabel.text : nil);
+    [h addActionsForRow:row toSheet:sheet];
+    [self presentActionSheet:sheet sourceView:cell ?: self.tableView];
 }
 
-- (void)showPatchActions {
-    UIAlertController *sheet = actionSheet(@"Patch Actions");
-    if ([self.patchHandler canUndo]) {
-        [sheet sy_addAction:@"Undo"
-                    handler:^{
-                        [self.patchHandler undo];
-                    }];
-    }
-    if ([self.patchHandler canRedo]) {
-        [sheet sy_addAction:@"Redo"
-                    handler:^{
-                        [self.patchHandler redo];
-                    }];
-    }
-    [sheet sy_addDismissAction:@"Cancel"];
-    [self presentActionSheet:sheet sourceView:self.actionButton];
-}
-
-- (void)showFreezeOptionsForRow:(NSInteger)row sourceView:(UIView *)source {
-    UIAlertController *sheet = actionSheet(@"Freeze Options");
-    [sheet sy_addAction:@"Toggle Auto-Increment"
+- (void)addActionsForAddress:(uintptr_t)address
+                        type:(NSString *)type
+                     toSheet:(UIAlertController *)sheet {
+    if (!address)
+        return;
+    NSString *text = SYFormatAddress(address);
+    [sheet sy_addAction:@"Browse Memory"
                 handler:^{
-                    [self.freezeHandler toggleAutoIncrementForRow:row];
+                    [self browseAddress:address];
+                }];
+    [sheet sy_addAction:@"Disassemble"
+                handler:^{
+                    [self disassembleAddress:address];
+                }];
+    [sheet sy_addAction:@"Add Bookmark"
+                handler:^{
+                    [self.bookmarkHandler promptForAddress:address chain:{} type:type];
                 }];
     [sheet sy_addAction:@"Copy Address"
                 handler:^{
-                    [self.freezeHandler didLongPressRow:row];
+                    SYCopy(text, [NSString stringWithFormat:@"Copied %@", text]);
                 }];
-    [sheet sy_addDismissAction:@"Cancel"];
-    [self presentActionSheet:sheet sourceView:source];
 }
 
-- (void)showBatchModifyAlert {
-    UIAlertController *alert =
-        [UIAlertController alertControllerWithTitle:@"Batch Modify"
-                                            message:@"Set all results to value"
-                                     preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"value";
-        tf.keyboardType = UIKeyboardTypeASCIICapable;
-        tf.font = [SYTheme monoMedium];
-    }];
-    [alert sy_addAction:@"Apply"
-                handler:^{
-                    NSString *value = alert.textFields.firstObject.text;
-                    if (value.length)
-                        [self.searchHandler batchModify:value];
-                }];
-    [alert sy_addDismissAction:@"Cancel"];
-    [self presentViewController:alert animated:YES completion:nil];
+- (void)browseAddress:(uintptr_t)address {
+    [self showTab:self.browseHandler input:SYFormatAddress(address)];
+    [self.browseHandler openAddress:address];
+}
+
+- (void)disassembleAddress:(uintptr_t)address {
+    NSString *command = [SYFormatAddress(address) stringByAppendingString:@" asm"];
+    [self showTab:self.dumpHandler input:command];
+    [self.dumpHandler performAction:command];
+}
+
+- (void)preparePatchAtAddress:(uintptr_t)address {
+    [self showTab:self.patchHandler input:[SYFormatAddress(address) stringByAppendingString:@" "]];
+    [self.inputField becomeFirstResponder];
+}
+
+- (void)searchInImage:(NSString *)path {
+    [self.searchHandler limitToImage:path];
+    [self showTab:self.searchHandler input:nil];
+}
+
+- (BOOL)applyPatch:(NSString *)hex atAddress:(uintptr_t)address label:(NSString *)label {
+    return [self.patchHandler applyHex:hex atAddress:address label:label];
 }
 
 - (void)showModifyAlertForAddress:(uintptr_t)addr type:(NSString *)type {
+    [self showEditorForAddress:addr chain:{} type:type];
+}
+
+// Edits `addr`, or wherever `chain` leads if it is not empty.
+- (void)showEditorForAddress:(uintptr_t)addr chain:(PointerChain)chain type:(NSString *)type {
     const size_t valSize = valueTypeSize(SYValueTypeUtil::fromString(type));
 
     // Read first and bail out if it fails. Formatting a zero-filled buffer would
@@ -132,41 +129,41 @@ static UIAlertController *actionSheet(NSString *title) {
     }
 
     // Plain form for the edit field (re-parseable), annotated form for the label.
-    NSString *editStr = SYValueTypeUtil::formatValue(buf, type);
-    NSString *displayStr = SYValueTypeUtil::displayValue(buf, type);
-
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:SYFormatAddress(addr)
-                         message:[NSString stringWithFormat:@"Current: %@ (%@)", displayStr, type]
-                  preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.text = editStr;
-        tf.font = [SYTheme monoMedium];
-        // Not DecimalPad: negative values, hex entry and exponents all need the
-        // full keyboard, and every type is parsed through ValueFormat anyway.
-        tf.keyboardType = UIKeyboardTypeASCIICapable;
-        tf.autocorrectionType = UITextAutocorrectionTypeNo;
-        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        tf.clearButtonMode = UITextFieldViewModeAlways;
-    }];
+        sy_promptWithTitle:chain.empty() ? SYFormatAddress(addr) : @(chain.toString().c_str())
+                   message:[NSString stringWithFormat:@"Current: %@ (%@)",
+                                                      SYValueTypeUtil::displayValue(buf, type),
+                                                      type]
+                      text:SYValueTypeUtil::formatValue(buf, type)
+               placeholder:nil];
+    __weak UIAlertController *prompt = alert;
 
     [alert sy_addAction:@"Write"
                 handler:^{
-                    [self writeValue:alert.textFields.firstObject.text toAddress:addr type:type];
+                    // The object may have moved while the alert was open.
+                    [self writeValue:[prompt sy_promptText]
+                           toAddress:chain.empty() ? addr : chain.resolve()
+                                type:type];
                 }];
     [alert sy_addAction:@"Freeze"
                 handler:^{
-                    NSString *value = alert.textFields.firstObject.text;
-                    [self.freezeHandler
-                        performAction:[NSString stringWithFormat:@"%@ %@ %@", SYFormatAddress(addr),
-                                                                 value, type]];
+                    [self.freezeHandler freezeAddress:addr
+                                                chain:chain
+                                                value:[prompt sy_promptText]
+                                                 type:type
+                                            condition:nil];
                 }];
     [alert sy_addAction:@"Watch"
                 handler:^{
-                    [self.watchHandler
-                        performAction:[NSString
-                                          stringWithFormat:@"%@ %@", SYFormatAddress(addr), type]];
+                    [self.watchHandler watchAddress:addr chain:chain type:type condition:nil];
+                }];
+    [alert sy_addAction:@"Bookmark"
+                handler:^{
+                    [self.bookmarkHandler promptForAddress:addr chain:chain type:type];
+                }];
+    [alert sy_addAction:@"Browse"
+                handler:^{
+                    [self browseAddress:addr];
                 }];
     [alert sy_addDismissAction:@"Cancel"];
     [self presentViewController:alert animated:YES completion:nil];
@@ -185,6 +182,18 @@ static UIAlertController *actionSheet(NSString *title) {
     }
     [SYToast show:@"Written" type:SYToastSuccess];
     [self reloadTable];
+}
+
+@end
+
+@implementation ShirayukiViewController (Chains)
+
+- (void)showEditorForChain:(const PointerChain &)chain type:(NSString *)type {
+    const uintptr_t address = chain.resolve();
+    if (address)
+        [self showEditorForAddress:address chain:chain type:type];
+    else
+        [SYToast show:@"The chain leads nowhere right now" type:SYToastWarning];
 }
 
 @end

@@ -39,3 +39,10 @@ endforeach()
 # The GUI scan bridge is pure C++; exercise it on the host as well.
 target_sources(test_scanhelper PRIVATE ../GUI/Support/SYScanHelper.cpp)
 target_include_directories(test_scanhelper PRIVATE ../GUI/Support)
+target_link_libraries(test_classlist objc)
+target_sources(test_classlist PRIVATE ../GUI/Support/SYClassList.cpp)
+target_include_directories(test_classlist PRIVATE ../GUI/Support)
+
+# The image whose clocks test_speedhack speeds up.
+add_library(clockprobe SHARED core/clockprobe.cpp)
+target_link_libraries(test_speedhack clockprobe)

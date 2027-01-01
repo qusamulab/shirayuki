@@ -33,7 +33,7 @@ that down.
 
 ## A note on what is verified
 
-The C++ core has a host-native test suite (7 suites, 682 checks) that exercises
+The C++ core has a host-native test suite (11 suites, 947 checks) that exercises
 real Mach VM reads, writes, region walks, scans and session round-trips. CI also
 compiles and links the GUI and core against the iPhoneOS SDK. A standalone
 [UIKit test app](development.md#uikit-component-tests) covers the shared panel

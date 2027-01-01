@@ -142,6 +142,9 @@
         {@"Unchanged", (NSInteger)CompareMode::Unchanged},
         {@"Increased", (NSInteger)CompareMode::Increased},
         {@"Decreased", (NSInteger)CompareMode::Decreased},
+        // These two compare with the value in the input field.
+        {@"> Value", (NSInteger)CompareMode::GreaterThan},
+        {@"< Value", (NSInteger)CompareMode::LessThan},
         {@"Reset", kNarrowResetTag},
     };
     CGFloat x = 0;

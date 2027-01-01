@@ -1,3 +1,5 @@
+#include "Access/Hex.hpp"
+#include "Process/Image.hpp"
 #include "SYScanHelper.hpp"
 #include "Values/ValueFormat.hpp"
 #include "syharness.hpp"
@@ -84,7 +86,26 @@ static void testRejectedInputAndBoundedReads() {
     SY_CHECK_EQ(destination[kMaxValueSize], 0);
 }
 
+// Code is not writable, so the default scope never sees it.
+static void testScopedSearch() {
+    uint8_t code[12];
+    std::memcpy(code, reinterpret_cast<const void *>(&testRejectedInputAndBoundedReads),
+                sizeof(code));
+    const std::string pattern = Hex::fromBytes(code, sizeof(code));
+    const auto function = reinterpret_cast<uintptr_t>(&testRejectedInputAndBoundedReads);
+    auto found = [&](const ScanScope &scope) {
+        const auto hits = SYScanScope(scope, "hex", pattern, 100);
+        return std::find(hits.begin(), hits.end(), function) != hits.end();
+    };
+    ScanScope scope;
+    SY_CHECK(!found(scope));
+    scope.image = Image::getBase().name;
+    SY_CHECK(found(scope));
+    SY_CHECK_EQ(SYScanScope(scope, "hex", "??", 7).size(), 7u);
+}
+
 static void run() {
+    testScopedSearch();
     testNumericTypes();
     testRawSearches();
     testRejectedInputAndBoundedReads();

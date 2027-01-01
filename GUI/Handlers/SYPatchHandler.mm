@@ -6,6 +6,7 @@
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "ShirayukiViewController.h"
+#import "UIAlertController+SYActions.h"
 #import <algorithm>
 #import <memory>
 #import <vector>
@@ -14,9 +15,15 @@ using namespace Shirayuki;
 
 namespace {
 
+struct ListedPatch : Patch {
+    bool atLaunch = false; // apply when the app starts
+    explicit ListedPatch(Patch patch) : Patch(std::move(patch)) {
+    }
+};
+
 // Shared with the undo and redo stacks, so a step keeps pointing at its patch
 // however the rows are deleted or reordered.
-using PatchRef = std::shared_ptr<Patch>;
+using PatchRef = std::shared_ptr<ListedPatch>;
 
 // One user action. Undo reverses it and redo repeats it.
 struct PatchStep {
@@ -70,7 +77,8 @@ BOOL setEnabled(Patch &patch, BOOL enabled) {
     records.reserve(_patches.size());
     for (const auto &patch : _patches)
         records.push_back({patch->address(), patch->patchHex(), patch->originalHex(),
-                           patch->label(), /*autoApply=*/false});
+                           patch->label(), patch->atLaunch,
+                           PointerChain::forAddress(patch->address())});
     return records;
 }
 
@@ -101,17 +109,37 @@ BOOL setEnabled(Patch &patch, BOOL enabled) {
     NSString *label = [[args subarrayWithRange:NSMakeRange(hexCount, args.count - hexCount)]
         componentsJoinedByString:@" "];
 
-    auto patch = std::make_shared<Patch>(Patch::createWithHex(command.address, [hex UTF8String]));
-    if (patch->apply()) {
+    [self applyHex:hex atAddress:command.address label:label];
+}
+
+- (BOOL)applyHex:(NSString *)hex atAddress:(uintptr_t)address label:(NSString *)label {
+    auto patch = std::make_shared<ListedPatch>(Patch::createWithHex(address, [hex UTF8String]));
+    const BOOL applied = patch->apply();
+    if (applied) {
         patch->setLabel([label UTF8String]);
         _patches.push_back(patch);
         [self recordStep:{PatchStep::Added, patch}];
-        [SYToast show:[NSString stringWithFormat:@"Patched %@", SYFormatAddress(command.address)]
+        [SYToast show:[NSString stringWithFormat:@"Patched %@", SYFormatAddress(address)]
                  type:SYToastSuccess];
     } else {
         [SYToast show:@"Patch failed" type:SYToastError];
     }
     [self.viewController reloadTable];
+    return applied;
+}
+
+- (BOOL)addRecord:(const Session::PatchRecord &)record
+        atAddress:(uintptr_t)address
+            apply:(BOOL)apply {
+    auto patch = std::make_shared<ListedPatch>(Patch::createWithHex(address, record.patchHex));
+    if (!patch->isValid())
+        return NO;
+    patch->setLabel(record.label);
+    patch->atLaunch = record.autoApply;
+    if (apply && record.autoApply)
+        patch->apply();
+    _patches.push_back(patch);
+    return YES;
 }
 
 - (void)restoreAll {
@@ -130,13 +158,14 @@ BOOL setEnabled(Patch &patch, BOOL enabled) {
 - (UITableViewCell *)cellForRow:(NSInteger)row inTableView:(UITableView *)tableView {
     SYResultCell *cell = [SYResultCell dequeueFromTableView:tableView row:row];
 
-    const Patch &patch = *_patches[row];
+    const ListedPatch &patch = *_patches[row];
     UIColor *color = patch.isEnabled() ? [SYTheme success] : [SYTheme textMuted];
     NSString *label = @(patch.label().c_str());
     [cell configureWithIcon:[SYTheme icon:@"wrench.fill" size:14 color:color]
                       title:label.length ? label : SYFormatAddress(patch.address())
-                     detail:[NSString stringWithFormat:@"%s → %s", patch.originalHex().c_str(),
-                                                       patch.patchHex().c_str()]
+                     detail:[NSString stringWithFormat:@"%s → %s%@", patch.originalHex().c_str(),
+                                                       patch.patchHex().c_str(),
+                                                       patch.atLaunch ? @"  · at launch" : @""]
                       badge:patch.isEnabled() ? @"ON" : @"OFF"
                  badgeColor:color];
     return cell;
@@ -170,8 +199,51 @@ BOOL setEnabled(Patch &patch, BOOL enabled) {
     }
 }
 
-- (void)didLongPressRow:(NSInteger)row {
-    SYCopy(SYFormatAddress(_patches[row]->address()), @"Address copied");
+- (void)addActionsForRow:(NSInteger)row toSheet:(UIAlertController *)sheet {
+    PatchRef patch = _patches[row];
+    // Anywhere else the address means nothing after a relaunch.
+    if (!PointerChain::forAddress(patch->address()).empty()) {
+        [sheet sy_addAction:patch->atLaunch ? @"Do Not Apply at Launch" : @"Apply at Launch"
+                    handler:^{
+                        patch->atLaunch = !patch->atLaunch;
+                        [self.viewController saveSession];
+                        [self.viewController reloadTable];
+                    }];
+    }
+    [self.viewController addActionsForAddress:patch->address() type:@"int32" toSheet:sheet];
+}
+
+- (void)addActionsToSheet:(UIAlertController *)sheet {
+    if ([self canUndo]) {
+        [sheet sy_addAction:@"Undo"
+                    handler:^{
+                        [self undo];
+                    }];
+    }
+    if ([self canRedo]) {
+        [sheet sy_addAction:@"Redo"
+                    handler:^{
+                        [self redo];
+                    }];
+    }
+    if (!_patches.empty()) {
+        [sheet sy_addAction:@"Restore All"
+                    handler:^{
+                        [self restoreAll];
+                    }];
+    }
+    const NSUInteger unavailable = [self.viewController unavailablePatchCount];
+    if (unavailable) {
+        [sheet sy_addAction:[NSString stringWithFormat:@"Retry %lu Unavailable Patches",
+                                                       (unsigned long)unavailable]
+                    handler:^{
+                        [self.viewController retryUnavailablePatches];
+                    }];
+        [sheet sy_addAction:@"Forget Unavailable Patches"
+                    handler:^{
+                        [self.viewController forgetUnavailablePatches];
+                    }];
+    }
 }
 
 - (BOOL)canUndo {

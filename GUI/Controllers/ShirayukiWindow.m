@@ -18,11 +18,28 @@
         instance.layer.cornerRadius = 12;
         instance.clipsToBounds = YES;
         instance.hidden = YES;
+        // Restores the session now rather than when the panel is first opened, so
+        // that patches marked for it are applied at launch.
+        [instance.rootViewController loadViewIfNeeded];
     });
     return instance;
 }
 
+// In an app that uses scenes, a window outside any scene is never drawn. Looked up each
+// time, because the app may have closed the scene the panel was in.
+- (void)joinActiveScene {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class] &&
+            scene.activationState == UISceneActivationStateForegroundActive) {
+            if (self.windowScene != scene)
+                self.windowScene = (UIWindowScene *)scene;
+            return;
+        }
+    }
+}
+
 - (void)show {
+    [self joinActiveScene];
     self.hidden = NO;
     [self makeKeyAndVisible];
 }

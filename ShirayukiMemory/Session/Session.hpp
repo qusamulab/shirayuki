@@ -1,7 +1,7 @@
 #ifndef SHIRAYUKI_SESSION_HPP
 #define SHIRAYUKI_SESSION_HPP
 
-#include "Scan/PointerScan.hpp"
+#include "Process/PointerChain.hpp"
 #include "Values/ValueFormat.hpp"
 #include "Workers/Freeze.hpp"
 #include <string>
@@ -15,6 +15,12 @@ struct Bookmark {
     ValueType type;
     std::string notes;
     std::string group;
+    PointerChain chain; // how to find the address again after a relaunch, if known
+
+    // Where the bookmark points now, or 0 if its chain leads nowhere.
+    uintptr_t resolve() const {
+        return chain.empty() ? address : chain.resolve();
+    }
 };
 
 // Session: everything persisted between launches
@@ -31,7 +37,8 @@ struct Session {
         std::string patchHex;
         std::string originalHex;
         std::string label;
-        bool autoApply; // apply on load
+        bool autoApply;     // apply on load
+        PointerChain chain; // the address as an offset into its image
     };
     std::vector<PatchRecord> patches;
 
@@ -39,7 +46,19 @@ struct Session {
     std::vector<std::string> searchHistory;
 };
 
+// Whether a saved patch still fits the running app.
+enum class PatchCheck {
+    Ready,
+    NotPortable,  // saved with an absolute address only, which ASLR has since moved
+    ImageMissing, // its image is not loaded, or not yet
+    BytesChanged, // memory no longer holds the original bytes: a different app version
+};
+
 namespace SessionManager {
+// Find where `patch` belongs in this launch. Sets `address` when Ready. Writing a
+// patch without this check overwrites whatever code now sits at the old address.
+PatchCheck checkPatch(const Session::PatchRecord &patch, uintptr_t &address);
+
 // Save session to JSON file
 bool save(const Session &session, const std::string &filePath);
 

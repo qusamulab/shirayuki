@@ -339,7 +339,82 @@ static void testSessionCreatesDirectories() {
     ::rmdir(tempPath("nested").c_str());
 }
 
+namespace {
+// Patched by testPatchCheck, in this binary's own data.
+uint8_t g_patchTarget[4] = {0x11, 0x22, 0x33, 0x44};
+} // namespace
+
+// Chains and conditions come back, and entries without them stay without.
+static void testSessionPortableFields() {
+    const PointerChain chain{"/App/Game.app/Game", 0x1234, {0x10, -8}};
+    Session out;
+    Bookmark bookmark;
+    bookmark.address = 0x1000;
+    bookmark.type = ValueType::Int32;
+    out.bookmarks.push_back(bookmark);
+    bookmark.chain = chain;
+    out.bookmarks.push_back(bookmark);
+
+    FreezeEntry freeze{};
+    freeze.type = ValueType::Int32;
+    freeze.value = {1, 0, 0, 0};
+    freeze.chain = chain;
+    freeze.hasCondition = true;
+    freeze.condition = CompareMode::LessThan;
+    freeze.threshold = {50, 0, 0, 0};
+    out.freezeEntries.push_back(freeze);
+
+    const std::string path = tempPath("portable.json");
+    SY_CHECK(SessionManager::save(out, path));
+    Session in;
+    SY_CHECK(SessionManager::load(path, in));
+    SY_CHECK_EQ(in.bookmarks.size(), 2u);
+    SY_CHECK_EQ(in.freezeEntries.size(), 1u);
+    if (in.bookmarks.size() == 2 && in.freezeEntries.size() == 1) {
+        SY_CHECK(in.bookmarks[0].chain.empty());
+        SY_CHECK_EQ(in.bookmarks[0].resolve(), 0x1000u);
+        SY_CHECK_EQ(in.bookmarks[1].chain.toString(), chain.toString());
+        SY_CHECK_EQ(in.bookmarks[1].resolve(), 0u); // no such image here
+        SY_CHECK_EQ(in.freezeEntries[0].chain.toString(), chain.toString());
+        // Losing the condition would turn this into an unconditional freeze.
+        SY_CHECK(in.freezeEntries[0].hasCondition);
+        SY_CHECK(in.freezeEntries[0].condition == CompareMode::LessThan);
+        SY_CHECK(in.freezeEntries[0].threshold == freeze.threshold);
+    }
+    std::remove(path.c_str());
+}
+
+static void testPatchCheck() {
+    const uintptr_t target = reinterpret_cast<uintptr_t>(g_patchTarget);
+    Session::PatchRecord patch{};
+    patch.address = target;
+    patch.originalHex = "11 22 33 44";
+    patch.patchHex = "AA BB CC DD";
+    uintptr_t address = 0;
+
+    // An absolute address alone is never trusted, even one that happens to fit.
+    SY_CHECK(SessionManager::checkPatch(patch, address) == PatchCheck::NotPortable);
+    patch.chain = PointerChain::forAddress(target);
+    SY_CHECK(!patch.chain.empty());
+    patch.address = 0x1000; // from another launch
+    SY_CHECK(SessionManager::checkPatch(patch, address) == PatchCheck::Ready);
+    SY_CHECK_EQ(address, target);
+
+    address = 0;
+    patch.originalHex = "11 22 33 45";
+    SY_CHECK(SessionManager::checkPatch(patch, address) == PatchCheck::BytesChanged);
+    patch.originalHex = "11 22 33"; // a different length than the patch
+    SY_CHECK(SessionManager::checkPatch(patch, address) == PatchCheck::BytesChanged);
+    patch.originalHex = "";
+    SY_CHECK(SessionManager::checkPatch(patch, address) == PatchCheck::BytesChanged);
+    patch.chain.moduleName = "NotLoaded.framework/NotLoaded";
+    SY_CHECK(SessionManager::checkPatch(patch, address) == PatchCheck::ImageMissing);
+    SY_CHECK_EQ(address, 0u);
+}
+
 static void run() {
+    testSessionPortableFields();
+    testPatchCheck();
     testJsonScalars();
     testJsonRejectsMalformed();
     testJsonEscapesRoundTrip();

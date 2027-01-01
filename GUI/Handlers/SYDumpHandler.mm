@@ -1,6 +1,5 @@
 #import "SYDumpHandler.h"
 #import "Access/Hex.hpp"
-#import "Access/Patch.hpp"
 #import "Process/Disasm.hpp"
 #import "SYFeedback.h"
 #import "SYInput.h"
@@ -123,13 +122,30 @@ using namespace Shirayuki;
     SYCopy(@(Disasm::formatInstruction(_instructions[row]).c_str()), @"Copied");
 }
 
-- (void)didLongPressRow:(NSInteger)row {
-    // NOP this instruction, then re-read the listing it belongs to.
-    auto patch = Patch::createNop(_instructions[row].address, 1);
-    if (patch.apply()) {
-        [SYToast show:@"NOPed" type:SYToastSuccess];
-        [self showDisassembly:_instructions.front().address count:_instructions.size()];
-    }
+- (void)addActionsForRow:(NSInteger)row toSheet:(UIAlertController *)sheet {
+    const Disasm::Instruction instruction = _instructions[row];
+    [sheet sy_addAction:@"Replace with NOP"
+                handler:^{
+                    NSString *label =
+                        [@"NOP " stringByAppendingString:@(instruction.mnemonic.c_str())];
+                    if ([self.viewController applyPatch:@"1F 20 03 D5"
+                                              atAddress:instruction.address
+                                                  label:label])
+                        [self refreshDisassembly];
+                }];
+    [sheet sy_addAction:@"Patch…"
+                handler:^{
+                    [self.viewController preparePatchAtAddress:instruction.address];
+                }];
+    [self.viewController addActionsForAddress:instruction.address type:@"uint32" toSheet:sheet];
+}
+
+// Read the same instructions again.
+- (void)refreshDisassembly {
+    if (_instructions.empty())
+        return;
+    _instructions = Disasm::disassemble(_instructions.front().address, _instructions.size());
+    [self.viewController reloadTable];
 }
 
 - (CGFloat)rowHeight {

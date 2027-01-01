@@ -2,6 +2,8 @@
 #import "SYFeedback.h"
 #import "SYTheme.h"
 
+NSString *const SYAttentionNotification = @"org.shirayuki.attention";
+
 @implementation SYDragButton {
     CGPoint _startCenter;
 }
@@ -11,8 +13,29 @@
     if (self) {
         [self setupStyle];
         [self setupGesture];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(drawAttention)
+                                                   name:SYAttentionNotification
+                                                 object:nil];
     }
     return self;
+}
+
+- (void)drawAttention {
+    SYHaptic(UIImpactFeedbackStyleHeavy);
+    // Kept until the panel is opened, so it is not missed.
+    self.backgroundColor = [SYTheme warning];
+    if (UIAccessibilityIsReduceMotionEnabled())
+        return;
+    [UIView animateWithDuration:0.25
+        delay:0
+        options:UIViewAnimationOptionAutoreverse | UIViewAnimationOptionAllowUserInteraction
+        animations:^{
+            self.transform = CGAffineTransformMakeScale(1.3, 1.3);
+        }
+        completion:^(BOOL finished) {
+            self.transform = CGAffineTransformIdentity;
+        }];
 }
 
 - (void)setupStyle {
@@ -109,6 +132,7 @@
 
 - (void)handleTap {
     SYHaptic(UIImpactFeedbackStyleMedium);
+    self.backgroundColor = [SYTheme accent];
 
     if (!UIAccessibilityIsReduceMotionEnabled()) {
         [UIView animateWithDuration:0.1

@@ -22,6 +22,8 @@ bool triggerMatches(const WatchEntry &entry) {
 
 // Re-read the watched address and update the change statistics.
 bool refresh(WatchEntry &entry) {
+    if (!entry.chain.empty())
+        entry.address = entry.chain.resolve();
     std::vector<uint8_t> latest(valueTypeSize(entry.type));
     if (Memory::read(entry.address, latest.data(), latest.size()) != Status::Success)
         return false;
@@ -54,25 +56,36 @@ WatchEntry *WatchManager::find(uint64_t id) {
 }
 
 uint64_t WatchManager::add(uintptr_t address, ValueType type, const std::string &label) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
-    size_t sz = valueTypeSize(type);
-    WatchEntry entry;
-    entry.id = m_nextId++;
+    WatchEntry entry{};
     entry.address = address;
     entry.type = type;
     entry.label = label;
+    return append(std::move(entry));
+}
+
+uint64_t WatchManager::add(const PointerChain &chain, ValueType type, const std::string &label) {
+    WatchEntry entry{};
+    entry.chain = chain;
+    entry.address = chain.resolve();
+    entry.type = type;
+    entry.label = label;
+    return append(std::move(entry));
+}
+
+uint64_t WatchManager::append(WatchEntry entry) {
+    const size_t size = valueTypeSize(entry.type);
     entry.active = true;
-    entry.currentValue.resize(sz, 0);
-    entry.previousValue.resize(sz, 0);
+    entry.currentValue.resize(size, 0);
     entry.lastChangeTime = std::chrono::steady_clock::now();
 
     // Read initial value
-    Memory::read(address, entry.currentValue.data(), sz);
+    Memory::read(entry.address, entry.currentValue.data(), size);
     entry.previousValue = entry.currentValue;
 
-    m_entries.push_back(entry);
-    return entry.id;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    entry.id = m_nextId++;
+    m_entries.push_back(std::move(entry));
+    return m_entries.back().id;
 }
 
 void WatchManager::remove(uint64_t id) {
@@ -135,6 +148,7 @@ void WatchManager::pollAll() {
                 changes.push_back({m_callback, entry});
 
             if (entry.hasTrigger && entry.onTriggered && triggerMatches(entry)) {
+                entry.triggerCount++;
                 triggers.push_back({entry.onTriggered, entry});
                 if (entry.oneShot) {
                     entry.hasTrigger = false;

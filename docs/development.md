@@ -6,7 +6,7 @@ Theos is only needed to build the tweak. Everything below runs on any machine wi
 Xcode:
 
 ```bash
-make test           # build + run the C++ core suite (7 suites, 682 checks)
+make test           # build + run the C++ core suite (11 suites, 947 checks)
 make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make fmt            # clang-format in place
 make fmt-check      # clang-format, failing on any diff
@@ -45,7 +45,8 @@ and scans against the test process's own memory. It is not a mock.
 
 `tests/CMakeLists.txt` globs `ShirayukiMemory/*/*.cpp` with `CONFIGURE_DEPENDS`, so a
 new core file is picked up automatically. The pure C++ scan bridge in
-`GUI/Support/SYScanHelper.cpp` is also built into its own host test.
+`GUI/Support/SYScanHelper.cpp` is also built into its own host test, and so is the class
+list in `SYClassList.cpp`.
 
 | Suite | Covers |
 |---|---|
@@ -53,9 +54,13 @@ new core file is picked up automatically. The pure C++ scan bridge in
 | `test_memory` | read/write, unmapped-address handling, region enumeration and filters, region labels, patch apply/restore, hex conversion and dump bounds, image and symbol lookup |
 | `test_scanhelper` | all numeric scan types, raw-query snapshot widths, wildcard patterns, invalid numeric input, bounded GUI reads |
 | `test_scanner` | value/pattern/string/regex scans, stride and alignment, chunk-boundary matches, scanning an unmapped range, all narrowing modes |
-| `test_workers` | freeze holds a value, pause/resume/remove, conditional threshold ordering, auto-increment, watch change detection and triggers, prompt `stop()`, repeated start/stop, interval clamping |
+| `test_candidates` | query parsing, `CandidateSet` against a plain reference scan, dense and sparse blocks, memory budget, scan scopes |
+| `test_speedhack` | clocks and deadlines of a helper library at different speeds, no jumps, late-loaded images, uninstall |
+| `test_tracer` | finds writing instructions across threads, store-exclusive loops, threads run freely after `stop()`. Skipped where the machine has no watchpoints, as in most VMs |
+| `test_classlist` | class listing, instance variables and methods through the C runtime |
+| `test_workers` | freeze holds a value, pause/resume/remove, conditional threshold ordering, auto-increment, freezes and watches that follow a chain, watch change detection and triggers, prompt `stop()`, repeated start/stop, interval clamping |
 | `test_tools` | disassembly, fuzzy and group scans, pointer chains, snapshots, the read cache |
-| `test_session` | JSON scalars, malformed input rejection, escape round trips, unicode, large addresses, full session save/load, corrupt-file handling |
+| `test_session` | JSON scalars, malformed input rejection, escape round trips, unicode, large addresses, full session save/load, corrupt-file handling, patch verification before restoring |
 
 There is no external test framework — `tests/core/syharness.hpp` is a few dozen lines of
 `SY_CHECK` macros, so `cmake && ctest` works on a bare machine.

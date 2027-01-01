@@ -1,3 +1,6 @@
+#import "SYBookmarkHandler.h"
+#import "SYBrowseHandler.h"
+#import "SYClassHandler.h"
 #import "SYDumpHandler.h"
 #import "SYFeedback.h"
 #import "SYFreezeHandler.h"
@@ -7,15 +10,14 @@
 #import "SYPointerHandler.h"
 #import "SYSearchHandler.h"
 #import "SYSearchHistoryView.h"
+#import "SYSpeedHandler.h"
 #import "SYTabHandler.h"
 #import "SYTheme.h"
 #import "SYThreadHandler.h"
 #import "SYToast.h"
 #import "SYWatchHandler.h"
-#import "Session/Session.hpp"
 #import "ShirayukiViewController+Private.h"
 #import "ShirayukiWindow.h"
-#import "Workers/Freeze.hpp"
 
 using namespace Shirayuki;
 
@@ -39,6 +41,7 @@ using namespace Shirayuki;
     [self buildNarrowBar];
     [self buildTableView];
     [self setupGestures];
+    [self restoreSession];
     [self updateForCurrentTab:NO];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -51,20 +54,15 @@ using namespace Shirayuki;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)appDidEnterBackground {
-    [self autoSaveSession];
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (_restoreMessage)
+        [SYToast show:_restoreMessage type:SYToastInfo duration:4];
+    _restoreMessage = nil;
 }
 
-- (void)autoSaveSession {
-    Session session;
-    session.name = "autosave";
-    session.targetBundle = [NSBundle.mainBundle.bundleIdentifier ?: @"unknown" UTF8String];
-    session.freezeEntries = FreezeManager::shared().entries();
-    session.patches = [self.patchHandler patchRecords];
-    for (NSString *query in [self.searchHandler searchHistory])
-        session.searchHistory.push_back([query UTF8String]);
-
-    SessionManager::save(session, SessionManager::autoSavePath(session.targetBundle));
+- (void)appDidEnterBackground {
+    [self saveSession];
 }
 
 - (void)setupHandlers {
@@ -73,10 +71,15 @@ using namespace Shirayuki;
     _patchHandler = [SYPatchHandler new];
     _freezeHandler = [SYFreezeHandler new];
     _watchHandler = [SYWatchHandler new];
+    _pointerHandler = [SYPointerHandler new];
+    _bookmarkHandler = [SYBookmarkHandler new];
+    _browseHandler = [SYBrowseHandler new];
+    _dumpHandler = [SYDumpHandler new];
 
     _handlers = @[
-        _searchHandler, _patchHandler, _freezeHandler, _watchHandler, [SYPointerHandler new],
-        [SYDumpHandler new], [SYThreadHandler new], [SYModuleHandler new]
+        _searchHandler, _patchHandler, _freezeHandler, _watchHandler, _pointerHandler,
+        _bookmarkHandler, _browseHandler, _dumpHandler, [SYClassHandler new], [SYSpeedHandler new],
+        [SYThreadHandler new], [SYModuleHandler new]
     ];
     for (id<SYTabHandler> handler in _handlers)
         handler.viewController = self;
@@ -95,12 +98,21 @@ using namespace Shirayuki;
 #pragma mark - Tab
 
 - (void)tabTapped:(UIButton *)sender {
-    if (sender.tag == _currentTabIndex)
-        return;
+    if (sender.tag != _currentTabIndex)
+        [self selectTab:sender.tag];
+}
+
+- (void)showTab:(id<SYTabHandler>)handler input:(NSString *)input {
+    [self selectTab:[_handlers indexOfObject:handler]];
+    if (input)
+        _inputField.text = input;
+}
+
+- (void)selectTab:(NSInteger)index {
     _inputDrafts[@(_currentTabIndex)] = _inputField.text ?: @"";
     [self dismissHistory];
     [_inputField resignFirstResponder];
-    _currentTabIndex = sender.tag;
+    _currentTabIndex = index;
     _inputField.text = _inputDrafts[@(_currentTabIndex)] ?: @"";
     [self updateForCurrentTab:YES];
     [_tableView reloadData];
@@ -186,30 +198,13 @@ using namespace Shirayuki;
 }
 
 - (void)updateTypeMenu {
-    BOOL searchable = [self currentHandler] == self.searchHandler;
-    _typeButton.enabled = searchable && ![self.searchHandler isBusy];
-    _typeButton.accessibilityLabel = searchable ? @"Search value type" : @"Value type";
-    _typeButton.accessibilityValue = [[self currentHandler] typeLabel];
-    [_typeButton setTitle:[[self currentHandler] typeLabel] forState:UIControlStateNormal];
-    NSMutableArray<UIAction *> *actions = [NSMutableArray new];
-    __weak typeof(self) weakSelf = self;
-    for (NSString *type in [self.searchHandler availableTypes]) {
-        UIAction *action = [UIAction actionWithTitle:type
-                                               image:nil
-                                          identifier:nil
-                                             handler:^(UIAction *a) {
-                                                 __strong typeof(weakSelf) self = weakSelf;
-                                                 if (!self)
-                                                     return;
-                                                 [self dismissHistory];
-                                                 [self.searchHandler selectType:type];
-                                                 [self reloadTable];
-                                             }];
-        action.state = [type isEqualToString:self.searchHandler.searchType] ? UIMenuElementStateOn
-                                                                            : UIMenuElementStateOff;
-        [actions addObject:action];
-    }
-    _typeButton.menu = [UIMenu menuWithTitle:@"Search type" children:actions];
+    id<SYTabHandler> h = [self currentHandler];
+    UIMenu *menu = [h respondsToSelector:@selector(typeMenu)] ? [h typeMenu] : nil;
+    _typeButton.menu = menu;
+    _typeButton.enabled = menu && ![self currentHandlerIsBusy];
+    _typeButton.accessibilityLabel = menu ? menu.title : @"Value type";
+    _typeButton.accessibilityValue = [h typeLabel];
+    [_typeButton setTitle:[h typeLabel] forState:UIControlStateNormal];
 }
 
 - (void)actionTapped {
@@ -226,7 +221,7 @@ using namespace Shirayuki;
     if (sender.tag == kNarrowResetTag)
         [self.searchHandler resetSearch];
     else
-        [self.searchHandler narrow:(CompareMode)sender.tag];
+        [self.searchHandler narrow:(CompareMode)sender.tag input:_inputField.text ?: @""];
     [self updateForCurrentTab:NO];
 }
 
@@ -280,17 +275,11 @@ using namespace Shirayuki;
     if (!indexPath)
         return;
 
-    // Freeze tab: show auto-increment menu on long press
-    if ([self currentHandler] == self.freezeHandler) {
-        [self showFreezeOptionsForRow:indexPath.row
-                           sourceView:[_tableView cellForRowAtIndexPath:indexPath] ?: _tableView];
-        return;
-    }
-
     id<SYTabHandler> h = [self currentHandler];
-    if ([h respondsToSelector:@selector(didLongPressRow:)]) {
+    if ([h respondsToSelector:@selector(addActionsForRow:toSheet:)])
+        [self showActionsForRow:indexPath.row];
+    else if ([h respondsToSelector:@selector(didLongPressRow:)])
         [h didLongPressRow:indexPath.row];
-    }
 }
 
 #pragma mark - Public

@@ -35,6 +35,9 @@ bool conditionMatches(const FreezeEntry &entry, const std::vector<uint8_t> &curr
         case CompareMode::Decreased:
             // These modes have no prior sample or useful freeze threshold.
             return true;
+        case CompareMode::Between:
+            // An entry stores one threshold, not a range.
+            return false;
     }
     return false;
 }
@@ -66,6 +69,10 @@ void incrementStoredValue(FreezeEntry &entry, const std::vector<uint8_t> &curren
 
 // Write one entry according to its mode. Returns whether a condition triggered.
 bool applyEntry(FreezeEntry &entry) {
+    if (!entry.chain.empty())
+        entry.address = entry.chain.resolve();
+    if (!entry.address)
+        return false;
     if (entry.hasCondition || entry.autoIncrement) {
         std::vector<uint8_t> current(entry.value.size());
         if (Memory::read(entry.address, current.data(), current.size()) != Status::Success)
@@ -122,6 +129,11 @@ uint64_t FreezeManager::add(uintptr_t address, const void *value, size_t len, Va
     return append(std::move(entry));
 }
 
+uint64_t FreezeManager::add(FreezeEntry entry) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return append(std::move(entry));
+}
+
 uint64_t FreezeManager::addConditional(uintptr_t address, const void *value, size_t len,
                                        ValueType type, CompareMode condition, const void *threshold,
                                        size_t thresholdLen,
@@ -134,6 +146,24 @@ uint64_t FreezeManager::addConditional(uintptr_t address, const void *value, siz
 
     std::lock_guard<std::mutex> lock(m_mutex);
     return append(std::move(entry));
+}
+
+void FreezeManager::setCondition(uint64_t id, CompareMode condition, const void *threshold,
+                                 size_t thresholdLen) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (FreezeEntry *entry = find(id)) {
+        entry->hasCondition = true;
+        entry->condition = condition;
+        entry->threshold = copyBytes(threshold, thresholdLen);
+    }
+}
+
+void FreezeManager::clearCondition(uint64_t id) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (FreezeEntry *entry = find(id)) {
+        entry->hasCondition = false;
+        entry->threshold.clear();
+    }
 }
 
 void FreezeManager::remove(uint64_t id) {

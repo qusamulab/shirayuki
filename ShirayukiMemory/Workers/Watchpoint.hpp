@@ -1,6 +1,7 @@
 #ifndef SHIRAYUKI_WATCHPOINT_HPP
 #define SHIRAYUKI_WATCHPOINT_HPP
 
+#include "Process/PointerChain.hpp"
 #include "Values/ValueFormat.hpp"
 #include "Workers/PollingWorker.hpp"
 #include <chrono>
@@ -14,6 +15,9 @@ namespace Shirayuki {
 struct WatchEntry {
     uint64_t id;
     uintptr_t address;
+    // When set, resolved again on every poll: `address` is then where the chain
+    // led last, or 0 while it leads nowhere.
+    PointerChain chain;
     ValueType type;
     std::string label;
     bool active;
@@ -27,13 +31,13 @@ struct WatchEntry {
     uint64_t changeCount = 0;
     std::chrono::steady_clock::time_point lastChangeTime;
 
-    // --- Conditional trigger (Item #25, skeleton) ---
+    // --- Conditional trigger ---
     // When `hasTrigger` is true, the watch loop evaluates `condition` against
     // (currentValue, threshold) each tick. If it matches, `onTriggered` fires
     // (executed outside the manager lock). Set `oneShot` to auto-disable after
-    // the first firing. Real UI wiring is TODO — API is stable so callers can
-    // start binding triggers programmatically today.
+    // the first firing.
     bool hasTrigger = false;
+    uint64_t triggerCount = 0;
     CompareMode condition = CompareMode::Exact;
     std::vector<uint8_t> threshold;
     bool oneShot = false;
@@ -57,10 +61,11 @@ class WatchManager {
 
     // Add a watchpoint
     uint64_t add(uintptr_t address, ValueType type, const std::string &label = "");
+    // Watch whatever address the chain leads to at each poll.
+    uint64_t add(const PointerChain &chain, ValueType type, const std::string &label = "");
 
     // Attach a conditional trigger to an existing watchpoint. Passing `threshold=nullptr`
     // with a compare mode of Changed/Unchanged uses the previousValue as the reference.
-    // Skeleton — the manager evaluates and fires; caller supplies `callback`.
     void setTrigger(uint64_t id, CompareMode condition, const void *threshold, size_t thresholdLen,
                     bool oneShot, std::function<void(const WatchEntry &)> callback);
     void clearTrigger(uint64_t id);
@@ -99,6 +104,8 @@ class WatchManager {
   private:
     // One pass over the entries, on the worker thread.
     void pollAll();
+
+    uint64_t append(WatchEntry entry);
 
     // Requires m_mutex to be held.
     WatchEntry *find(uint64_t id);

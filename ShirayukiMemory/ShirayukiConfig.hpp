@@ -17,8 +17,22 @@ static constexpr size_t kDefaultValueSize = 4;
 
 // --- Scanning ---
 
-// Maximum number of scan results returned by SYScanAll
+// Results shown in the search list, and the most a pattern, text or group search
+// returns. Numeric scans keep every candidate (see kMaxCandidateMemory) and only
+// list this many.
 static constexpr size_t kMaxScanResults = 2000;
+
+// Memory a CandidateSet may use. It lives inside the host app, so the budget is
+// also capped to a fraction of what iOS still allows the process.
+static constexpr size_t kMaxCandidateMemory = 256 * kMBytes;
+static constexpr size_t kCandidateMemoryShare = 4; // at most 1/4 of what is left
+
+// Below this many candidates in a block, narrowing reads them one by one instead
+// of copying the whole block.
+static constexpr size_t kCandidateBlockReadThreshold = 32;
+
+// Largest distance from a struct's base to a field in a group search.
+static constexpr int64_t kMaxGroupOffset = 64 * 1024;
 
 // Maximum memory region size to scan (100 MB)
 static constexpr size_t kMaxRegionSize = 100 * kMBytes;
@@ -53,6 +67,10 @@ static constexpr size_t kDefaultDumpLength = 64;
 static constexpr size_t kMaxDumpLength = 4096;
 static constexpr size_t kDefaultDisasmCount = 16;
 
+// Browse tab: default and largest byte count of one page.
+static constexpr size_t kDefaultBrowseLength = 1024;
+static constexpr size_t kMaxBrowseLength = 64 * 1024;
+
 // Queries remembered by the search tab.
 static constexpr size_t kMaxSearchHistory = 20;
 
@@ -69,5 +87,20 @@ static constexpr unsigned kWatchIntervalMs = 100;
 // value would stall shutdown.
 static constexpr unsigned kMinWorkerIntervalMs = 1;
 static constexpr unsigned kMaxWorkerIntervalMs = 5000;
+
+// --- Access tracing ---
+
+// How often the tracer looks for new threads to put the watchpoint on, and how
+// long it waits for exceptions still in flight when it stops (milliseconds).
+static constexpr unsigned kTraceRearmIntervalMs = 100;
+static constexpr unsigned kTraceDrainMs = 50;
+
+// Distinct instructions remembered by one trace.
+static constexpr size_t kMaxTraceHits = 256;
+
+// --- Speedhack ---
+
+static constexpr double kMinSpeedScale = 0.05;
+static constexpr double kMaxSpeedScale = 100.0;
 
 } // namespace Shirayuki
