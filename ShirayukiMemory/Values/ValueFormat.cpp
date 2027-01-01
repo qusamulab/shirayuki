@@ -317,10 +317,53 @@ int compareTypedBytes(const uint8_t *a, const uint8_t *b, ValueType type) {
     });
 }
 
+bool valueRangeAround(const uint8_t *center, const uint8_t *tolerance, ValueType type, uint8_t *low,
+                      uint8_t *high) {
+    if (!center || !tolerance || !low || !high)
+        return false;
+    return dispatchByType(type, [&](auto tag) -> bool {
+        using T = std::remove_pointer_t<decltype(tag)>;
+        using Limits = std::numeric_limits<T>;
+        T middle, distance;
+        memcpy(&middle, center, sizeof(T));
+        memcpy(&distance, tolerance, sizeof(T));
+        if (!(distance >= T(0))) // also false for NaN
+            return false;
+        T bottom, top;
+        if constexpr (std::is_floating_point<T>::value) {
+            bottom = middle - distance;
+            top = middle + distance;
+        } else {
+            // Compare before adding: the sum may not fit in T.
+            bottom = middle < Limits::min() + distance ? Limits::min()
+                                                       : static_cast<T>(middle - distance);
+            top = middle > Limits::max() - distance ? Limits::max()
+                                                    : static_cast<T>(middle + distance);
+        }
+        memcpy(low, &bottom, sizeof(T));
+        memcpy(high, &top, sizeof(T));
+        return true;
+    });
+}
+
+// Whether low <= value <= high. Not written with compareTypedBytes, which reports
+// NaN as equal to everything and would put it inside every range.
+static bool isBetween(const uint8_t *value, const uint8_t *low, const uint8_t *high,
+                      ValueType type) {
+    return dispatchByType(type, [&](auto tag) -> bool {
+        using T = std::remove_pointer_t<decltype(tag)>;
+        T v, bottom, top;
+        memcpy(&v, value, sizeof(T));
+        memcpy(&bottom, low, sizeof(T));
+        memcpy(&top, high, sizeof(T));
+        return v >= bottom && v <= top;
+    });
+}
+
 bool matchesCompareMode(CompareMode mode, ValueType type, const uint8_t *current,
-                        const uint8_t *previous, const uint8_t *target) {
+                        const uint8_t *previous, const uint8_t *target, const uint8_t *upper) {
     const bool usesTarget = mode == CompareMode::Exact || mode == CompareMode::GreaterThan ||
-                            mode == CompareMode::LessThan;
+                            mode == CompareMode::LessThan || mode == CompareMode::Between;
     const uint8_t *reference = usesTarget ? target : previous;
     if (!current || !reference)
         return false;
@@ -339,6 +382,8 @@ bool matchesCompareMode(CompareMode mode, ValueType type, const uint8_t *current
         case CompareMode::Decreased:
         case CompareMode::LessThan:
             return compareTypedBytes(current, reference, type) < 0;
+        case CompareMode::Between:
+            return upper && isBetween(current, reference, upper, type);
     }
     return false;
 }

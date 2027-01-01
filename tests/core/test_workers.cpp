@@ -294,7 +294,69 @@ static void testIntervalIsClamped() {
     SY_CHECK(fm.interval() <= kMaxWorkerIntervalMs);
 }
 
+namespace {
+// In this binary's data, so a chain can start at the pointer.
+int32_t g_objects[2] = {1, 1};
+int32_t *volatile g_current = &g_objects[0];
+} // namespace
+
+// A chain entry follows its pointer to a new object and writes nothing while the
+// chain is broken.
+static void testChainEntriesFollowPointer() {
+    PointerChain chain = PointerChain::forAddress(reinterpret_cast<uintptr_t>(&g_current));
+    SY_CHECK(!chain.empty());
+    chain.offsets = {0};
+
+    FreezeManager fm;
+    FreezeEntry entry{};
+    entry.chain = chain;
+    entry.type = ValueType::Int32;
+    entry.value = {42, 0, 0, 0};
+    entry.active = true;
+    const uint64_t id = fm.add(entry);
+    SY_CHECK(id != 0);
+    WatchManager wm;
+    wm.add(chain, ValueType::Int32, "hp");
+
+    auto value = [](int i) { return *static_cast<volatile int32_t *>(&g_objects[i]); };
+    fm.start(kMinWorkerIntervalMs);
+    wm.start(kMinWorkerIntervalMs);
+    SY_CHECK(waitUntil([&] { return value(0) == 42; }));
+    SY_CHECK_EQ(value(1), 1);
+
+    g_current = &g_objects[1];
+    SY_CHECK(waitUntil([&] { return value(1) == 42; }));
+    SY_CHECK(waitUntil([&] {
+        return wm.entries().front().address == reinterpret_cast<uintptr_t>(&g_objects[1]);
+    }));
+
+    g_current = nullptr;
+    SY_CHECK(waitUntil([&] { return fm.getEntry(id)->address == 0; }));
+    SY_CHECK(waitUntil([&] { return wm.entries().front().address == 0; }));
+    fm.stop();
+    wm.stop();
+}
+
+static void testFreezeConditionCanChange() {
+    FreezeManager fm;
+    volatile int32_t target = 80;
+    const int32_t refill = 100, threshold = 50;
+    const uint64_t id = fm.addValue(reinterpret_cast<uintptr_t>(&target), refill, "");
+    fm.setCondition(id, CompareMode::LessThan, &threshold, sizeof(threshold));
+    fm.start(kMinWorkerIntervalMs);
+    waitBriefly();
+    SY_CHECK_EQ(static_cast<int32_t>(target), 80);
+    target = 49;
+    SY_CHECK(waitUntil([&] { return static_cast<int32_t>(target) == refill; }));
+    fm.clearCondition(id);
+    target = 80;
+    SY_CHECK(waitUntil([&] { return static_cast<int32_t>(target) == refill; }));
+    fm.stop();
+}
+
 static void run() {
+    testChainEntriesFollowPointer();
+    testFreezeConditionCanChange();
     testFreezeHoldsValue();
     testFreezeRemoveAndPause();
     testFreezeConditionalUsesNumericOrder();

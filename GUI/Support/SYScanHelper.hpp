@@ -1,19 +1,20 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#ifdef __cplusplus
+#include "Scan/ScanScope.hpp"
+#include <string>
+#include <vector>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Scan all readable/writable regions for the given type+value.
-// Returns heap-allocated array of matching addresses (caller must call SYScanFreeResults).
-// *outCount = number of addresses found (capped at maxResults).
+// Scan a single memory region. Returns a heap-allocated array of matching addresses
+// (caller must call SYScanFreeResults).
+// *outCount = number of addresses found.
 // *outValSize = byte width of the matched type (0 for pattern/regex/string).
-uintptr_t *SYScanAll(const char *type, const char *input, size_t maxResults, size_t maxRegionSize,
-                     size_t *outCount, size_t *outValSize);
-
-// Scan a single memory region (used internally; exposed for testing).
 uintptr_t *SYScanRegion(uintptr_t start, size_t len, const char *type, const char *input,
                         size_t *outCount, size_t *outValSize);
 
@@ -29,7 +30,7 @@ int SYMemRead(uintptr_t addr, unsigned char *buf, size_t valSize);
 // RAII wrapper for scan results — ensures SYScanFreeResults is always called.
 // Usage:
 //   ScanResults r;
-//   r.data = SYScanAll(..., &r.count, &r.valSize);
+//   r.data = SYScanRegion(..., &r.count, &r.valSize);
 struct ScanResults {
     uintptr_t *data = nullptr;
     size_t count = 0;
@@ -42,5 +43,9 @@ struct ScanResults {
     ScanResults(const ScanResults &) = delete;
     ScanResults &operator=(const ScanResults &) = delete;
 };
+
+// Search `scope` for a hex pattern, text or regex, stopping at `maxResults`.
+std::vector<uintptr_t> SYScanScope(const Shirayuki::ScanScope &scope, const std::string &type,
+                                   const std::string &input, size_t maxResults);
 
 #endif // __cplusplus

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -189,6 +190,37 @@ static void testPointerChain() {
     SY_CHECK(PointerScanner::scan(PointerScanConfig{}).empty());
 }
 
+// Every chain has to start inside an image. The heap block the target is in may well
+// lie within 256 MB of one, and used to be reported as part of it.
+static void testPointerScan() {
+    auto *object = static_cast<int32_t *>(calloc(4, sizeof(int32_t)));
+    int32_t *volatile *root = &g_chainRoot;
+    *root = object;
+
+    PointerScanConfig config;
+    config.targetAddress = addressOf(object[2]);
+    config.maxDepth = 1;
+    config.maxOffset = 64;
+    const auto chains = PointerScanner::scan(config);
+    bool found = false;
+    for (const auto &chain : chains) {
+        SY_CHECK(!chain.offsets.empty());
+        SY_CHECK(PointerScanner::validate(chain, config.targetAddress));
+        const uintptr_t start = Image::find(chain.moduleName).base + chain.moduleOffset;
+        SY_CHECK(Image::containing(start).isValid());
+        found = found || start == reinterpret_cast<uintptr_t>(&g_chainRoot);
+    }
+    SY_CHECK(found);
+
+    // A target in an image's own data needs no pointer at all.
+    config.targetAddress = addressOf(g_chainTarget[1]);
+    config.maxResults = 1;
+    const auto direct = PointerScanner::scan(config);
+    SY_CHECK(!direct.empty() && direct.front().offsets.empty());
+    *root = &g_chainTarget[0];
+    free(object);
+}
+
 static void testSnapshot() {
     uint8_t bytes[16] = {};
     auto before = SnapshotManager::capture(addressOf(bytes), sizeof(bytes), "first label");
@@ -258,6 +290,7 @@ static void run() {
     testFuzzyScan();
     testGroupScan();
     testPointerChain();
+    testPointerScan();
     testSnapshot();
     testReadCache();
 }

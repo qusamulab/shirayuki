@@ -16,7 +16,7 @@ also respects Reduce Motion when switching tabs and closing.
 ┌──────────────────────────────┐
 │ ❄️ Shirayuki            ◐  ✕ │  ← drag here
 ├──────────────────────────────┤
-│ 🔍 🔧 🔒 👁 🌿 💾 🧵 📦      │  ← tabs, scrollable
+│ 🔍 🔧 🔒 👁 🌿 🔖 🗂 💾 …    │  ← tabs, scrollable
 ├──────────────────────────────┤
 │ [i32] [ value or pattern ] ▶ │  ← type · input · action
 ├──────────────────────────────┤
@@ -30,20 +30,21 @@ also respects Reduce Motion when switching tabs and closing.
 
 Three controls drive everything:
 
-- **Type button** (`i32`) — tap to choose a numeric type, pattern, string or regex.
-  Changing the type clears previous results and their snapshots.
+- **Type button** (`i32`) — tap to choose a numeric type, pattern, string, regex or
+  group, and which memory to search. Changing the type clears previous results and their snapshots.
 - **Input field** — the value, pattern or address. Tap it on the Search tab to see
   recent entries. Each tab keeps its own input when you switch away.
 - **Action button** (▶) — runs the tab's action. **Long-press it** for extra
   actions: export, batch modify, undo/redo, remove all.
 
-The status line shows the result count, including when the scan limit is reached.
+The status line shows the result count, and says so if a scan ran out of memory.
 A spinner marks an active scan; submission, type changes and result interaction
 are disabled until it finishes. Empty results show guidance for the next search.
 The narrowing row collapses when it is not needed and scrolls horizontally when
 its buttons do not fit.
 
-Long-pressing a *row* usually copies its address. Raw pattern, string and regex
+Long-pressing a *row* lists what can be done with it: browse or disassemble the address,
+bookmark it, copy it. Raw pattern, string and regex
 results show a bounded byte preview; tapping them copies the address. Numeric
 results open the value editor. The Search action menu includes **New Search** to
 clear results without changing the type.
@@ -55,11 +56,11 @@ Say the game shows **100 HP**.
 **1. Scan for it.** Search tab, type `i32`, enter `100`, tap ▶.
 
 ```
-2000 results (limit reached — narrow further)
+1,204,331 results · first 2,000 shown
 ```
 
-Thousands of matches is normal — `100` is a common number. The message tells you
-when the result cap was hit, so you know the set is truncated.
+Any number of matches is fine — `100` is common. All of them are kept for the next step;
+only the list is limited.
 
 **2. Change the value in-game.** Take damage. Now HP is 87.
 
@@ -92,6 +93,7 @@ write a new one.
 │ │ 87                     │ │
 │ └────────────────────────┘ │
 │ [Write] [Freeze] [Watch]   │
+│ [Bookmark] [Browse]        │
 │ [Cancel]                   │
 └────────────────────────────┘
 ```
@@ -99,6 +101,8 @@ write a new one.
 - **Write** — set it once.
 - **Freeze** — hand it to the Freeze tab so it is held there.
 - **Watch** — hand it to the Watch tab to observe changes.
+- **Bookmark** — keep it under a name on the Saved tab.
+- **Browse** — see what lies next to it, often the other fields of the same object.
 
 The field is prefilled with a re-parseable form of the current value, and accepts
 negative numbers, decimals and `0x` hex.
@@ -123,9 +127,12 @@ as a candidate, and you then narrow purely by behaviour:
 a timer counting down, score going up. Comparisons are numeric, so this works
 correctly for negative and floating point values.
 
+If you know roughly what to expect, say so: `>1000`, `10..20` or `3.5~0.1` leaves far
+fewer candidates than `?`.
+
 ## Keeping a value fixed
 
-Freeze tab. Input is `0xADDR VALUE [type]`:
+Freeze tab. Input is `0xADDR VALUE [type] [>N|<N]`:
 
 ```
 0x104C2A100 99999 i32
@@ -138,8 +145,9 @@ A background worker rewrites it every 16 ms.
 ```
 
 - **Tap** a row to pause/resume it (`PAUSED` means still tracked, not writing).
-- **Long-press** to toggle auto-increment, which adds 1 each tick instead of
-  holding a constant.
+- **Long-press** to add 1 on every write instead of holding a constant, or to write only
+  while the value is above or below a limit. `0x104C2A100 999 i32 <500` refills HP only
+  when it drops below 500.
 - **Swipe** to delete.
 - **Long-press the action button** → Remove All.
 
@@ -148,7 +156,7 @@ Type tags accept both short and long forms — `i32` and `int32` are the same, a
 
 ## Watching a value change
 
-Watch tab, input `0xADDR [type]`:
+Watch tab, input `0xADDR [type] [>N|<N|=N]`:
 
 ```
 0x104C2A100   float    42.0 → 43.0   ▲  (changed 7x)
@@ -156,7 +164,12 @@ Watch tab, input `0xADDR [type]`:
 
 Polls every 100 ms and shows previous → current with a change count. Useful for
 working out *when* something is written, and for telling a real match from a
-coincidence.
+coincidence. With a condition such as `>5000` you are notified once when it is met. The
+floating button pulses if the panel is closed.
+
+To find the *code* behind a value, long-press the row and choose **Find What Writes
+Here**. Make the value change in the app, come back and choose **Show Writers**. Tapping
+one disassembles it, ready to patch.
 
 ## Patching code
 
@@ -188,9 +201,12 @@ Original bytes are captured before the write, so:
 - **Swipe** to delete — the original bytes are restored first.
 - **Long-press the action button** for Undo / Redo / Restore All.
 
-`1F 20 03 D5` is ARM64 `NOP`. The Dump tab also has a long-press → NOP shortcut,
-but that one is **not** tracked and cannot be undone — prefer the Patch tab if you
-might want it back.
+`1F 20 03 D5` is ARM64 `NOP`. On the Dump tab, long-press an instruction and choose
+**Replace with NOP** to make the same patch without typing.
+
+Patches come back after a relaunch, switched off. Long-press one and choose **Apply at
+Launch** to have it written every time. If the app then quits within 10 seconds, the next
+launch leaves it off.
 
 ## Making an address survive a relaunch
 
@@ -208,17 +224,22 @@ Pointer tab, input the address you found, optionally a depth:
 ```
 
 Each chain starts at a module-relative offset, so it is stable across launches and
-ASLR. Shorter chains are usually more reliable. Tap a row to copy the notation.
+ASLR. Shorter chains are usually more reliable.
 
-Chains are saved in the session file, so they come back next launch.
+Many of them fit by coincidence. Relaunch the app, find the value again, then long-press
+the action button and choose **Keep Chains Leading to…** with the new address. What is
+left after one or two rounds can be trusted.
+
+Tap a chain to edit, freeze, watch or bookmark its value. These follow the chain, so they
+still work after the next relaunch.
 
 ## Finding code by pattern
 
 When you want the same routine in a future build, search for its bytes rather than
 its address.
 
-1. **Modules tab** — long-press the module to copy its full path.
-2. **Dump tab** — disassemble around the interesting code.
+1. **Dump tab** — disassemble around the interesting code.
+2. **Modules tab** — long-press the module and choose **Search in This Module**.
 3. **Search tab**, type `hex`, enter an IDA-style pattern with `??` for bytes that
    will move:
 
@@ -232,16 +253,20 @@ Wildcards let the pattern survive recompilation.
 
 Bookmarks, patches, freezes, pointer chains and search history are written to
 `~/Documents/Shirayuki/<bundleid>_autosave.json` when the app goes to the
-background, and reloaded on the next launch.
+background, and reloaded on the next launch. Patches come back switched off and freezes
+paused, except patches set to apply at launch. See
+[Features](features.md#sessions) for what can be found again and what cannot.
 
 ## Practical notes
 
-- **Scans are capped** at 2000 results and skip regions over 100 MB. If you see
-  `limit reached`, narrow rather than trusting the list to be complete.
+- **Lists show 2,000 results**, but numeric scans keep them all. Pattern, text and group
+  searches stop at 2,000. Regions over 100 MB are skipped, except in a module.
+- **A scan can run out of memory.** The status line says so, and the set is then
+  incomplete: search a smaller scope, or start from a range instead of `?`.
 - **A scan runs off the main thread**, so the app keeps running. Tapping the action
   button again while one is in flight is refused rather than starting a second.
 - **Freezing a stale address does nothing visible.** If a freeze stops working
-  after a relaunch, the address moved — find it again, or use a pointer chain.
+  after a while, the app moved the value — find it again, or use a pointer chain.
 - **Injecting into every app includes system apps.** If SpringBoard misbehaves,
   restrict the [injection filter](install.md#restricting-which-apps-it-injects-into).
 - **Nothing here is verified on device by CI.** The build and the C++ core are

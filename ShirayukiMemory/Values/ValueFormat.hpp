@@ -45,14 +45,23 @@ enum class CompareMode {
     Decreased,
     GreaterThan,
     LessThan,
+    Between, // inclusive at both ends
 };
 
 // Whether `current` satisfies `mode`. Changed, Unchanged, Increased and Decreased
-// compare against `previous`; Exact, GreaterThan and LessThan against `target`.
+// compare against `previous`; Exact, GreaterThan and LessThan against `target`;
+// Between against the range from `target` to `upper`.
 // Each must hold valueTypeSize(type) bytes, or be null when unavailable — a mode
 // whose operand is null never matches.
 bool matchesCompareMode(CompareMode mode, ValueType type, const uint8_t *current,
-                        const uint8_t *previous, const uint8_t *target);
+                        const uint8_t *previous, const uint8_t *target,
+                        const uint8_t *upper = nullptr);
+
+// The range `center` ± `tolerance`, clamped to what the type can hold. All four
+// buffers hold valueTypeSize(type) bytes. Returns false for a negative or NaN
+// tolerance.
+bool valueRangeAround(const uint8_t *center, const uint8_t *tolerance, ValueType type, uint8_t *low,
+                      uint8_t *high);
 
 // --- Value formatting and parsing ---
 namespace ValueFormat {

@@ -1,27 +1,13 @@
 #ifndef SHIRAYUKI_POINTER_SCAN_HPP
 #define SHIRAYUKI_POINTER_SCAN_HPP
 
+#include "Process/PointerChain.hpp"
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
-#include <string>
 #include <vector>
 
 namespace Shirayuki {
-
-// A complete pointer chain from a static base to the target
-struct PointerChain {
-    std::string moduleName;      // module containing the base address
-    uintptr_t moduleOffset;      // offset within the module (ASLR-independent)
-    std::deque<int64_t> offsets; // chain of dereference offsets
-
-    // Resolve the chain at runtime (returns 0 on failure)
-    uintptr_t resolve() const;
-
-    // Serialize to string representation
-    std::string toString() const;
-};
 
 // Pointer scan configuration
 struct PointerScanConfig {

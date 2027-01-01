@@ -1,6 +1,7 @@
 #pragma once
 
 #import "SYTabHandler.h"
+#import "Session/Session.hpp"
 #import "ShirayukiViewController.h"
 
 // Tag of the narrow bar's Reset button. The others carry their CompareMode.
@@ -10,7 +11,7 @@ static const NSInteger kNarrowResetTag = -1;
 static const CGFloat kDefaultRowHeight = 56;
 
 @class SYPanelTabBar, SYSearchHandler, SYPatchHandler, SYFreezeHandler, SYWatchHandler,
-    SYSearchHistoryView;
+    SYPointerHandler, SYBookmarkHandler, SYBrowseHandler, SYDumpHandler, SYSearchHistoryView;
 
 @interface ShirayukiViewController () <UITableViewDelegate, UITableViewDataSource,
                                        UITextFieldDelegate>
@@ -36,10 +37,20 @@ static const CGFloat kDefaultRowHeight = 56;
 @property (nonatomic, strong) SYPatchHandler *patchHandler;
 @property (nonatomic, strong) SYFreezeHandler *freezeHandler;
 @property (nonatomic, strong) SYWatchHandler *watchHandler;
+@property (nonatomic, strong) SYPointerHandler *pointerHandler;
+@property (nonatomic, strong) SYBookmarkHandler *bookmarkHandler;
+@property (nonatomic, strong) SYBrowseHandler *browseHandler;
+@property (nonatomic, strong) SYDumpHandler *dumpHandler;
+
+@property (nonatomic, assign) std::vector<Shirayuki::Session::PatchRecord> unavailablePatches;
+// What restoring the session did, shown when the panel first appears.
+@property (nonatomic, copy) NSString *restoreMessage;
+
 - (id<SYTabHandler>)currentHandler;
 - (BOOL)currentHandlerIsBusy;
 - (void)closeTapped;
 - (void)tabTapped:(UIButton *)sender;
+- (void)showTab:(id<SYTabHandler>)handler input:(NSString *)input;
 - (void)updateTypeMenu;
 - (void)dismissHistory;
 - (void)actionTapped;
@@ -59,5 +70,10 @@ static const CGFloat kDefaultRowHeight = 56;
 
 @interface ShirayukiViewController (Actions)
 - (void)actionLongPressed:(UILongPressGestureRecognizer *)gesture;
-- (void)showFreezeOptionsForRow:(NSInteger)row sourceView:(UIView *)source;
+@end
+
+@interface ShirayukiViewController (SessionRestore)
+/// Load what the last launch saved. Writes no memory, except for patches marked to
+/// be applied at launch.
+- (void)restoreSession;
 @end

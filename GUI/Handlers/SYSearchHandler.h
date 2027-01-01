@@ -4,7 +4,8 @@
 
 @interface SYSearchHandler : NSObject <SYTabHandler>
 @property (nonatomic, weak) ShirayukiViewController *viewController;
-@property (nonatomic, strong) NSString *searchType; // a ValueFormat tag, "hex", "string" or "regex"
+/// A ValueFormat tag, or "hex", "string", "regex" or "group".
+@property (nonatomic, strong) NSString *searchType;
 @property (nonatomic, assign) BOOL hasResults;
 @property (nonatomic, assign) BOOL isNarrowing;
 
@@ -12,11 +13,12 @@
 - (BOOL)isNumericType;
 - (NSArray<NSString *> *)availableTypes;
 - (void)selectType:(NSString *)type;
-/// Filter by change since the last scan. For a target value, use narrowExact:.
-- (void)narrow:(Shirayuki::CompareMode)mode;
-- (void)narrowExact:(NSString *)input;
-- (void)batchModify:(NSString *)value;
+/// Filter the results. GreaterThan and LessThan compare with `input`; the other
+/// modes of the narrow bar compare with the last scan and ignore it.
+- (void)narrow:(Shirayuki::CompareMode)mode input:(NSString *)input;
+/// Search only the segments of the image at `path`, and clear the results.
+- (void)limitToImage:(NSString *)path;
 - (void)resetSearch;
 - (NSArray<NSString *> *)searchHistory;
-- (NSString *)exportResultsAsJSON; // returns file path on success, nil on failure
+- (void)restoreHistory:(NSArray<NSString *> *)history;
 @end

@@ -8,6 +8,7 @@
 // through Json.
 #include "Session/Session.hpp"
 #include "Access/Hex.hpp"
+#include "Access/Memory.hpp"
 
 #include "Session/Json.hpp"
 
@@ -37,73 +38,6 @@ std::vector<uint8_t> hexValueToBytes(const Json::Value &value) {
     return Hex::toBytes(value.asString());
 }
 
-Json::Value encode(const Bookmark &bookmark) {
-    Json::Object o;
-    o["name"] = Json::Value(bookmark.name);
-    o["address"] = Json::Value(addressToHex(bookmark.address));
-    o["type"] = Json::Value(ValueFormat::toTag(bookmark.type));
-    o["notes"] = Json::Value(bookmark.notes);
-    o["group"] = Json::Value(bookmark.group);
-    return Json::Value(std::move(o));
-}
-
-Bookmark decodeBookmark(const Json::Value &v) {
-    Bookmark b;
-    b.name = v["name"].asString();
-    b.address = static_cast<uintptr_t>(v["address"].asUInt64());
-    b.type = ValueFormat::fromTag(v["type"].asString("int32"));
-    b.notes = v["notes"].asString();
-    b.group = v["group"].asString();
-    return b;
-}
-
-Json::Value encode(const FreezeEntry &entry) {
-    Json::Object o;
-    o["address"] = Json::Value(addressToHex(entry.address));
-    // Type tags, not the enum's integer value: reordering the enum would
-    // otherwise silently reinterpret every saved entry.
-    o["type"] = Json::Value(ValueFormat::toTag(entry.type));
-    o["value"] = bytesToHexValue(entry.value);
-    o["label"] = Json::Value(entry.label);
-    o["active"] = Json::Value(entry.active);
-    o["autoIncrement"] = Json::Value(entry.autoIncrement);
-    o["incrementStep"] = Json::Value(static_cast<long long>(entry.incrementStep));
-    return Json::Value(std::move(o));
-}
-
-FreezeEntry decodeFreezeEntry(const Json::Value &v) {
-    FreezeEntry e{};
-    e.id = 0; // assigned by FreezeManager on re-add
-    e.address = static_cast<uintptr_t>(v["address"].asUInt64());
-    e.type = ValueFormat::fromTag(v["type"].asString("int32"));
-    e.value = hexValueToBytes(v["value"]);
-    e.label = v["label"].asString();
-    e.active = v["active"].asBool(true);
-    e.autoIncrement = v["autoIncrement"].asBool(false);
-    e.incrementStep = static_cast<int64_t>(v["incrementStep"].asNumber(1));
-    return e;
-}
-
-Json::Value encode(const Session::PatchRecord &patch) {
-    Json::Object o;
-    o["address"] = Json::Value(addressToHex(patch.address));
-    o["patchHex"] = Json::Value(patch.patchHex);
-    o["originalHex"] = Json::Value(patch.originalHex);
-    o["label"] = Json::Value(patch.label);
-    o["autoApply"] = Json::Value(patch.autoApply);
-    return Json::Value(std::move(o));
-}
-
-Session::PatchRecord decodePatchRecord(const Json::Value &v) {
-    Session::PatchRecord p{};
-    p.address = static_cast<uintptr_t>(v["address"].asUInt64());
-    p.patchHex = v["patchHex"].asString();
-    p.originalHex = v["originalHex"].asString();
-    p.label = v["label"].asString();
-    p.autoApply = v["autoApply"].asBool(false);
-    return p;
-}
-
 Json::Value encode(const PointerChain &chain) {
     Json::Object o;
     o["moduleName"] = Json::Value(chain.moduleName);
@@ -124,6 +58,110 @@ PointerChain decodePointerChain(const Json::Value &v) {
     for (const auto &offset : v["offsets"].asArray())
         c.offsets.push_back(static_cast<int64_t>(offset.asNumber()));
     return c;
+}
+
+/// Left out when empty, so files without chains look as they always did.
+void encodeChain(Json::Object &object, const PointerChain &chain) {
+    if (!chain.empty())
+        object["chain"] = encode(chain);
+}
+
+/// Names of the freeze conditions, for the same reason as type tags.
+constexpr struct {
+    CompareMode mode;
+    const char *tag;
+} kConditionTags[] = {
+    {CompareMode::GreaterThan, "greater"},
+    {CompareMode::LessThan, "less"},
+    {CompareMode::Changed, "changed"},
+    {CompareMode::Unchanged, "unchanged"},
+};
+
+Json::Value encode(const Bookmark &bookmark) {
+    Json::Object o;
+    o["name"] = Json::Value(bookmark.name);
+    o["address"] = Json::Value(addressToHex(bookmark.address));
+    o["type"] = Json::Value(ValueFormat::toTag(bookmark.type));
+    o["notes"] = Json::Value(bookmark.notes);
+    o["group"] = Json::Value(bookmark.group);
+    encodeChain(o, bookmark.chain);
+    return Json::Value(std::move(o));
+}
+
+Bookmark decodeBookmark(const Json::Value &v) {
+    Bookmark b;
+    b.name = v["name"].asString();
+    b.address = static_cast<uintptr_t>(v["address"].asUInt64());
+    b.type = ValueFormat::fromTag(v["type"].asString("int32"));
+    b.notes = v["notes"].asString();
+    b.group = v["group"].asString();
+    b.chain = decodePointerChain(v["chain"]);
+    return b;
+}
+
+Json::Value encode(const FreezeEntry &entry) {
+    Json::Object o;
+    o["address"] = Json::Value(addressToHex(entry.address));
+    // Type tags, not the enum's integer value: reordering the enum would
+    // otherwise silently reinterpret every saved entry.
+    o["type"] = Json::Value(ValueFormat::toTag(entry.type));
+    o["value"] = bytesToHexValue(entry.value);
+    o["label"] = Json::Value(entry.label);
+    o["active"] = Json::Value(entry.active);
+    o["autoIncrement"] = Json::Value(entry.autoIncrement);
+    o["incrementStep"] = Json::Value(static_cast<long long>(entry.incrementStep));
+    encodeChain(o, entry.chain);
+    for (const auto &condition : kConditionTags) {
+        if (entry.hasCondition && entry.condition == condition.mode) {
+            o["condition"] = Json::Value(condition.tag);
+            o["threshold"] = bytesToHexValue(entry.threshold);
+        }
+    }
+    return Json::Value(std::move(o));
+}
+
+FreezeEntry decodeFreezeEntry(const Json::Value &v) {
+    FreezeEntry e{};
+    e.id = 0; // assigned by FreezeManager on re-add
+    e.address = static_cast<uintptr_t>(v["address"].asUInt64());
+    e.type = ValueFormat::fromTag(v["type"].asString("int32"));
+    e.value = hexValueToBytes(v["value"]);
+    e.label = v["label"].asString();
+    e.active = v["active"].asBool(true);
+    e.autoIncrement = v["autoIncrement"].asBool(false);
+    e.incrementStep = static_cast<int64_t>(v["incrementStep"].asNumber(1));
+    e.chain = decodePointerChain(v["chain"]);
+    const std::string tag = v["condition"].asString();
+    for (const auto &condition : kConditionTags) {
+        if (tag == condition.tag) {
+            e.hasCondition = true;
+            e.condition = condition.mode;
+            e.threshold = hexValueToBytes(v["threshold"]);
+        }
+    }
+    return e;
+}
+
+Json::Value encode(const Session::PatchRecord &patch) {
+    Json::Object o;
+    o["address"] = Json::Value(addressToHex(patch.address));
+    o["patchHex"] = Json::Value(patch.patchHex);
+    o["originalHex"] = Json::Value(patch.originalHex);
+    o["label"] = Json::Value(patch.label);
+    o["autoApply"] = Json::Value(patch.autoApply);
+    encodeChain(o, patch.chain);
+    return Json::Value(std::move(o));
+}
+
+Session::PatchRecord decodePatchRecord(const Json::Value &v) {
+    Session::PatchRecord p{};
+    p.address = static_cast<uintptr_t>(v["address"].asUInt64());
+    p.patchHex = v["patchHex"].asString();
+    p.originalHex = v["originalHex"].asString();
+    p.label = v["label"].asString();
+    p.autoApply = v["autoApply"].asBool(false);
+    p.chain = decodePointerChain(v["chain"]);
+    return p;
 }
 
 template <typename T> Json::Value encodeArray(const std::vector<T> &items) {
@@ -179,6 +217,23 @@ std::string parentDirectory(const std::string &path) {
 }
 
 } // namespace
+
+PatchCheck SessionManager::checkPatch(const Session::PatchRecord &patch, uintptr_t &address) {
+    if (patch.chain.empty())
+        return PatchCheck::NotPortable;
+    const uintptr_t resolved = patch.chain.resolve();
+    if (!resolved)
+        return PatchCheck::ImageMissing;
+
+    const auto original = Hex::toBytes(patch.originalHex);
+    std::vector<uint8_t> current(original.size());
+    if (original.empty() || original.size() != Hex::toBytes(patch.patchHex).size() ||
+        Memory::read(resolved, current.data(), current.size()) != Status::Success ||
+        current != original)
+        return PatchCheck::BytesChanged;
+    address = resolved;
+    return PatchCheck::Ready;
+}
 
 bool SessionManager::save(const Session &session, const std::string &filePath) {
     if (filePath.empty())

@@ -10,7 +10,8 @@ Jailbroken iOS memory toolkit implemented as a Theos tweak (`.dylib` injected vi
 ShirayukiMemory/   — pure C++ library (no ObjC, no UIKit)
   Values/          — value types, parsing and formatting, byte helpers
   Access/          — reading, writing, patching and snapshotting memory; hex
-  Process/         — images, threads, disassembly, speedhack
+  Process/         — images, pointer chains, threads, disassembly, speedhack,
+                     write tracing
   Scan/            — value, pattern, group and pointer scans
   Workers/         — polling thread, freeze and watch managers
   Session/         — JSON and session files
@@ -39,7 +40,7 @@ Theos is **not** needed for any of this, so it works on any machine with Xcode.
 Run it before committing.
 
 ```bash
-make test           # build + run the C++ core suite natively (7 suites, 682 checks)
+make test           # build + run the C++ core suite natively (11 suites, 947 checks)
 make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make check          # fmt-check + test + syntax-check
 make ui-test        # shared components on a booted iOS Simulator
@@ -109,6 +110,8 @@ flag above. Do not reintroduce workarounds for either.
 | `ShirayukiMemory/ShirayukiConfig.hpp` | All tunables and limits. New magic numbers belong here |
 | `ShirayukiMemory/Access/Memory.cpp` | Mach VM read/write, chunked range reads (`forEachChunk`), region enumeration, region filters |
 | `ShirayukiMemory/Scan/Scanner.cpp` | Value / pattern / string / regex / fuzzy scans, result narrowing. Reads chunked copies via `Memory::forEachChunk` — never dereference target memory directly |
+| `ShirayukiMemory/Scan/CandidateSet.cpp` | Every candidate of a numeric search, stored compactly within a memory budget. The search tab uses this, not `Scanner::Candidate` |
+| `ShirayukiMemory/Values/ValueQuery.cpp` | What a scan keeps: parses `>100`, `10..20`, `100~5`, `?` |
 | `ShirayukiMemory/Values/ValueFormat.cpp` | Type metadata, tag vocabulary, parse, format, `compareTypedBytes`, `matchesCompareMode`. Add a type here, not in a new switch |
 | `ShirayukiMemory/Process/Image.cpp` | Image base / slide lookup, symbol resolution |
 | `ShirayukiMemory/Access/Patch.cpp`, `Access/Hex.cpp`, `Process/Disasm.cpp` | Byte patching, hex conversion/dump, ARM64 disassembly |
@@ -119,7 +122,10 @@ flag above. Do not reintroduce workarounds for either.
 | `ShirayukiMemory/Scan/GroupScan.cpp` | Multi-field struct matching (anchor sweep + verify) |
 | `ShirayukiMemory/Access/Snapshot.cpp` | Range capture and byte-level diff |
 | `ShirayukiMemory/Access/ReadCache.cpp` | Per-thread TTL read cache for the poll loops |
-| `ShirayukiMemory/Process/ThreadList.cpp`, `Speedhack.cpp` | Thread enumeration; speedhack (skeleton, needs on-device work) |
+| `ShirayukiMemory/Process/PointerChain.cpp` | Image + offset + dereferences: the only form of address that may be saved |
+| `ShirayukiMemory/Process/ThreadList.cpp` | Thread enumeration |
+| `ShirayukiMemory/Process/Speedhack.cpp`, `SymbolRebinder.cpp` | Scaled clocks, by rewriting the import tables of the app's own images |
+| `ShirayukiMemory/Process/AccessTracer.cpp` | Finds writing instructions with hardware watchpoints. Its exception handler must not allocate or lock |
 | `ShirayukiMemory/Session/Json.cpp` | Minimal JSON reader/writer, so the core needs no Foundation |
 | `ShirayukiMemory/Session/Session.cpp` | Save/load for bookmarks, patches, freezes, chains. Addresses persist as hex strings and types as tags, so neither exceeding 2^53 nor reordering the enum corrupts a session |
 | `GUI/Handlers/SYTabHandler.h` | Protocol every tab implements |
@@ -129,9 +135,11 @@ flag above. Do not reintroduce workarounds for either.
 | `GUI/Support/SYValueTypeUtil.h` | ObjC++ adapters over `ValueFormat`. Must not reimplement sizes or tag lookups |
 | `GUI/Support/SYScanHelper.cpp` | Scan/narrow entry points for the search tab |
 | `GUI/Support/SYDispatchUtil.h` | `SYAsync` — the background → main-queue sandwich |
-| `GUI/Controllers/ShirayukiViewController.mm` | Panel lifecycle, tab routing, input drafts and session auto-save |
+| `GUI/Controllers/ShirayukiViewController.mm` | Panel lifecycle, tab routing and input drafts |
 | `GUI/Controllers/ShirayukiViewController+Layout.mm` | View construction and layout; shared state is in the private header |
 | `GUI/Controllers/ShirayukiViewController+Actions.mm` | Search/patch action sheets and typed memory editing |
+| `GUI/Controllers/ShirayukiViewController+Session.mm` | Saving, restoring and verifying the session; the guard for patches applied at launch |
+| `GUI/Support/SYClassList.cpp` | Objective-C classes and members through the C runtime. Plain C++, tested on the host |
 | `GUI/Components/SYSearchHistoryView.m` | History dropdown and its own table data source |
 
 ## Conventions worth keeping
@@ -141,6 +149,8 @@ flag above. Do not reintroduce workarounds for either.
 - **Check `Memory::read`/`write` status.** A failed read that returns a zeroed buffer is indistinguishable from a real 0, and displaying that 0 in an editable field turns a failed read into a real zero write. `readValue` returns `Status`; `tryReadValue` returns `std::optional`.
 - **Parse handler input with `SYCommand`** and print addresses with `SYFormatAddress`. A bare `strtoull` reads "0x1zzz" as 0x1.
 - **Check `ValueFormat::parse`'s return.** 0 means the input was rejected; writing the zeroed buffer anyway is how a typo becomes a wrong memory write.
+- **Never save or restore a raw address.** ASLR makes it point at unrelated memory. Save a `PointerChain`, and check a patch with `SessionManager::checkPatch` before writing it.
+- **Write code patches through `applyPatch:atAddress:label:`**, so they are listed and can be undone.
 - **Bound anything sized from user input** before allocating (see `kMaxHexDumpLength`).
 
 ## Injection filter

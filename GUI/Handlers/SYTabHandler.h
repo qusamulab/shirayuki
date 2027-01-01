@@ -26,4 +26,12 @@
 - (void)deleteRow:(NSInteger)row;
 - (void)didLongPressRow:(NSInteger)row;
 - (CGFloat)rowHeight;
+/// Menu of the type button, rebuilt whenever the panel refreshes. Without one the
+/// button only shows typeLabel.
+- (UIMenu *)typeMenu;
+/// Actions for a long press on a row, used instead of didLongPressRow:. The list may
+/// change while the sheet is open, so capture the item rather than its row.
+- (void)addActionsForRow:(NSInteger)row toSheet:(UIAlertController *)sheet;
+/// Actions for a long press on the action button. Nothing is shown if none are added.
+- (void)addActionsToSheet:(UIAlertController *)sheet;
 @end

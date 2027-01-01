@@ -22,7 +22,8 @@
 Shirayuki injects a **floating overlay panel** into any app on a jailbroken iPhone.
 Tap the snowflake button and start hacking — no respring per session.
 
-**Tabs:** Search · Patch · Freeze · Watch · Pointer · Dump · Threads · Modules
+**Tabs:** Search · Patch · Freeze · Watch · Pointer · Saved · Browse · Dump · Classes ·
+Speed · Threads · Modules
 
 ## UI samples
 
@@ -45,7 +46,8 @@ These earlier simulator captures show sample data and predate the appearance but
 </table>
 
 Choose a search type from the type menu. Each tab keeps its input, active scans
-show a spinner, and the status line reports result counts and scan limits.
+show a spinner, and the status line reports result counts. Patches, freezes, bookmarks and pointer chains are
+restored at the next launch.
 
 ## Install
 
@@ -69,7 +71,7 @@ Requires [Theos](https://theos.dev).
 Theos is **not** needed for these — any machine with Xcode will do:
 
 ```bash
-make test           # run the C++ core suite natively (7 suites, 682 checks)
+make test           # run the C++ core suite natively (11 suites, 947 checks)
 make syntax-check   # compile and link GUI and core sources against the iPhoneOS SDK
 make check          # fmt-check + test + syntax-check
 make ui-test        # standalone UIKit checks on a booted iOS Simulator
@@ -83,7 +85,7 @@ make ui-test        # standalone UIKit checks on a booted iOS Simulator
 |---|---|
 | [Install](docs/install.md) | Rooted vs rootless, verifying it loaded, troubleshooting |
 | [Usage](docs/usage.md) | Finding a value, freezing it, patching, pointer chains |
-| [Features](docs/features.md) | What each tab does, and what is core-API-only |
+| [Features](docs/features.md) | What each tab does, and its limits |
 | [Architecture](docs/architecture.md) | Layering, the C++/ObjC boundary, invariants |
 | [C++ API](docs/api.md) | Using `ShirayukiMemory/` directly |
 | [Development](docs/development.md) | Test suite, verification without a device |

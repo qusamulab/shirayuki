@@ -1,7 +1,9 @@
 #ifndef SHIRAYUKI_GROUP_SCAN_HPP
 #define SHIRAYUKI_GROUP_SCAN_HPP
 
+#include "Access/Memory.hpp"
 #include "Values/ValueFormat.hpp"
+#include <string>
 #include <vector>
 
 namespace Shirayuki {
@@ -27,12 +29,20 @@ struct GroupPattern {
         }
         return static_cast<size_t>(hi - lo);
     }
+
+    // Parse fields separated by spaces, each `[OFFSET:]TYPE=VALUE`:
+    //   i32=100 i32=50 f32=1.5      three members in a row, aligned as in C
+    //   i32=100 0x20:i32=50         the second one 0x20 bytes after the base
+    // Returns false and sets `error` for malformed input.
+    static bool parse(const std::string &text, GroupPattern &out, std::string *error = nullptr);
 };
 
 // Group / structure scan — finds base addresses `A` such that every field
-// in `pattern` matches when read from `A + field.offset`. Skeleton: the
-// implementation walks all readable regions and delegates to `matchAt` per slot.
+// in `pattern` matches when read from `A + field.offset`.
 namespace GroupScanner {
+// Search the given regions, or all writable memory.
+std::vector<uintptr_t> scan(const GroupPattern &pattern, const std::vector<RegionInfo> &regions,
+                            size_t maxResults);
 std::vector<uintptr_t> scan(const GroupPattern &pattern, size_t maxResults);
 
 // Verify that a specific candidate address satisfies the pattern (all fields match).

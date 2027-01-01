@@ -1,6 +1,7 @@
 #ifndef SHIRAYUKI_FREEZE_HPP
 #define SHIRAYUKI_FREEZE_HPP
 
+#include "Process/PointerChain.hpp"
 #include "Values/ValueFormat.hpp"
 #include "Workers/PollingWorker.hpp"
 #include <functional>
@@ -14,6 +15,9 @@ namespace Shirayuki {
 struct FreezeEntry {
     uint64_t id;
     uintptr_t address;
+    // When set, resolved again on every pass: `address` is then where the chain
+    // led last, or 0 while it leads nowhere, and nothing is written.
+    PointerChain chain;
     std::vector<uint8_t> value;
     ValueType type;
     std::string label;
@@ -56,6 +60,15 @@ class FreezeManager {
     uint64_t addConditional(uintptr_t address, const void *value, size_t len, ValueType type,
                             CompareMode condition, const void *threshold, size_t thresholdLen,
                             std::function<void(uint64_t, uintptr_t)> callback = nullptr);
+
+    // Add a prepared entry, such as one from a session. Its ID is assigned here.
+    uint64_t add(FreezeEntry entry);
+
+    // Write only while the value in memory satisfies `condition` against
+    // `threshold`, or always again after clearCondition.
+    void setCondition(uint64_t id, CompareMode condition, const void *threshold,
+                      size_t thresholdLen);
+    void clearCondition(uint64_t id);
 
     // Remove by ID
     void remove(uint64_t id);

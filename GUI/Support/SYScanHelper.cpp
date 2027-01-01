@@ -47,27 +47,18 @@ static uintptr_t *vectorToHeap(const std::vector<uintptr_t> &v, size_t *outCount
     return arr;
 }
 
-uintptr_t *SYScanAll(const char *type, const char *input, size_t maxResults, size_t maxRegionSize,
-                     size_t *outCount, size_t *outValSize) {
-    *outCount = 0;
-    *outValSize = kDefaultValueSize;
-
-    std::string t(type ? type : "int32");
-    std::string v(input ? input : "");
-
+std::vector<uintptr_t> SYScanScope(const ScanScope &scope, const std::string &type,
+                                   const std::string &input, size_t maxResults) {
     std::vector<uintptr_t> allHits;
-    for (const auto &region : Memory::listRegionsFiltered(RegionFilter::ReadWrite)) {
+    size_t valueSize = 0;
+    for (const auto &region : scope.regions()) {
         if (allHits.size() >= maxResults)
             break;
-        if (region.size > maxRegionSize)
-            continue;
-
-        const auto hits = scanRegionCpp(region.start, region.size, t, v, *outValSize);
+        const auto hits = scanRegionCpp(region.start, region.size, type, input, valueSize);
         const size_t kept = std::min(hits.size(), maxResults - allHits.size());
         allHits.insert(allHits.end(), hits.begin(), hits.begin() + kept);
     }
-
-    return vectorToHeap(allHits, outCount);
+    return allHits;
 }
 
 uintptr_t *SYScanRegion(uintptr_t start, size_t len, const char *type, const char *input,

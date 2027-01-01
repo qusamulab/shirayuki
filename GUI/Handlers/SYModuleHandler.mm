@@ -6,6 +6,7 @@
 #import "SYTheme.h"
 #import "SYToast.h"
 #import "ShirayukiViewController.h"
+#import "UIAlertController+SYActions.h"
 #import <vector>
 
 using namespace Shirayuki;
@@ -82,9 +83,17 @@ using namespace Shirayuki;
     SYCopy(base, [NSString stringWithFormat:@"Base %@", base]);
 }
 
-- (void)didLongPressRow:(NSInteger)row {
-    // Long-press copies full path — useful when driving Scanner::findPatternInImage.
-    SYCopy(@(_images[row].name.c_str()), @"Path copied");
+- (void)addActionsForRow:(NSInteger)row toSheet:(UIAlertController *)sheet {
+    NSString *path = @(_images[row].name.c_str());
+    [sheet sy_addAction:@"Search in This Module"
+                handler:^{
+                    [self.viewController searchInImage:path];
+                }];
+    [sheet sy_addAction:@"Copy Path"
+                handler:^{
+                    SYCopy(path, @"Path copied");
+                }];
+    [self.viewController addActionsForAddress:_images[row].base type:@"int32" toSheet:sheet];
 }
 
 @end
